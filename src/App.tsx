@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import manifest from 'virtual:study-data';
+import { BottomPlayerBar } from './components/BottomPlayerBar';
 import { DayList } from './components/DayList';
+import { isPasscodeUnlocked, PasscodeGate } from './components/PasscodeGate';
 import { QuizView } from './components/QuizView';
 import { StudyView } from './components/StudyView';
 import { loadProgress, saveProgress } from './storage';
@@ -13,13 +15,243 @@ type ActiveRoute =
   | { view: 'wrong-study' }
   | { view: 'wrong-quiz' };
 
+const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25];
+
 export default function App() {
+  const [unlocked, setUnlocked] = useState<boolean>(() => isPasscodeUnlocked());
   const [progress, setProgress] = useState<StudyProgress>(() => loadProgress());
   const [route, setRoute] = useState<ActiveRoute>({ view: 'home' });
+
+  // Single persistent HTMLAudioElement for background day playback
+  const dayAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioDays = useMemo(
+    () => manifest.days.filter((d) => Boolean(d.dayAudioUrl)),
+    [],
+  );
+  const [activeDay, setActiveDay] = useState<number | null>(
+    () => audioDays[0]?.day ?? null,
+  );
+  const [dayPlaying, setDayPlaying] = useState(false);
+  const [dayCurrent, setDayCurrent] = useState(0);
+  const [dayDuration, setDayDuration] = useState(0);
+  const pendingPlayRef = useRef(false);
 
   useEffect(() => {
     saveProgress(progress);
   }, [progress]);
+
+  const activeDayData = useMemo(
+    () => manifest.days.find((d) => d.day === activeDay),
+    [activeDay],
+  );
+
+  const activeAudioIndex = useMemo(
+    () => audioDays.findIndex((d) => d.day === activeDay),
+    [audioDays, activeDay],
+  );
+  const hasPrevAudioDay = activeAudioIndex > 0;
+  const hasNextAudioDay =
+    activeAudioIndex >= 0 && activeAudioIndex < audioDays.length - 1;
+
+  // Sync playback speed to the persistent audio element
+  useEffect(() => {
+    if (dayAudioRef.current) {
+      dayAudioRef.current.playbackRate = progress.speed;
+    }
+  }, [progress.speed]);
+
+  // Load new track src when activeDay changes
+  useEffect(() => {
+    const audio = dayAudioRef.current;
+    const url = activeDayData?.dayAudioUrl;
+    if (!audio || !url) return;
+
+    const currentSrc = audio.getAttribute('src');
+    if (currentSrc !== url) {
+      audio.src = url;
+      audio.currentTime = 0;
+      setDayCurrent(0);
+      setDayDuration(0);
+    }
+    audio.playbackRate = progress.speed;
+    if (pendingPlayRef.current) {
+      pendingPlayRef.current = false;
+      void audio.play().catch(() => setDayPlaying(false));
+    }
+  }, [activeDayData, progress.speed]);
+
+  const pauseDayAudio = useCallback(() => {
+    const audio = dayAudioRef.current;
+    if (audio && !audio.paused) {
+      audio.pause();
+    }
+  }, []);
+
+  const toggleDayAudio = useCallback(
+    (targetDay?: number) => {
+      const dayToUse = targetDay ?? activeDay;
+      if (dayToUse == null) return;
+      const dayObj = manifest.days.find((d) => d.day === dayToUse);
+      if (!dayObj?.dayAudioUrl) return;
+
+      const audio = dayAudioRef.current;
+      if (!audio) return;
+
+      if (dayToUse !== activeDay) {
+        pendingPlayRef.current = true;
+        setActiveDay(dayToUse);
+        return;
+      }
+
+      if (audio.paused) {
+        audio.playbackRate = progress.speed;
+        void audio.play().catch(() => setDayPlaying(false));
+      } else {
+        audio.pause();
+      }
+    },
+    [activeDay, progress.speed],
+  );
+
+  const goPrevAudioDay = useCallback(() => {
+    if (activeAudioIndex > 0) {
+      pendingPlayRef.current = dayPlaying;
+      setActiveDay(audioDays[activeAudioIndex - 1].day);
+    }
+  }, [activeAudioIndex, audioDays, dayPlaying]);
+
+  const goNextAudioDay = useCallback(() => {
+    if (activeAudioIndex >= 0 && activeAudioIndex < audioDays.length - 1) {
+      pendingPlayRef.current = dayPlaying;
+      setActiveDay(audioDays[activeAudioIndex + 1].day);
+    }
+  }, [activeAudioIndex, audioDays, dayPlaying]);
+
+  const seekDayAudio = useCallback((time: number) => {
+    setDayCurrent(time);
+    if (dayAudioRef.current) {
+      dayAudioRef.current.currentTime = time;
+    }
+  }, []);
+
+  const changeSpeed = useCallback((speed: PlaybackSpeed) => {
+    setProgress((prev) => ({ ...prev, speed }));
+  }, []);
+
+  const cycleSpeed = useCallback(() => {
+    setProgress((prev) => {
+      const idx = SPEEDS.indexOf(prev.speed);
+      const next = SPEEDS[(idx + 1) % SPEEDS.length];
+      return { ...prev, speed: next };
+    });
+  }, []);
+
+  // Register Media Session API for lock-screen / background playback controls
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+      return;
+    }
+    if (activeDay == null) return;
+
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: `Day ${activeDay}`,
+      artist: '노랭이 보카',
+      album: '30일 영단어',
+      artwork: [
+        { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+        { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+      ],
+    });
+
+    const handlePlay = () => {
+      const audio = dayAudioRef.current;
+      if (!audio) return;
+      audio.playbackRate = progress.speed;
+      void audio.play().catch(() => setDayPlaying(false));
+    };
+    const handlePause = () => {
+      dayAudioRef.current?.pause();
+    };
+    const handleSeekBackward = (details: MediaSessionActionDetails) => {
+      const audio = dayAudioRef.current;
+      if (!audio) return;
+      const offset = details.seekOffset ?? 10;
+      audio.currentTime = Math.max(0, audio.currentTime - offset);
+      setDayCurrent(audio.currentTime);
+    };
+    const handleSeekForward = (details: MediaSessionActionDetails) => {
+      const audio = dayAudioRef.current;
+      if (!audio) return;
+      const offset = details.seekOffset ?? 10;
+      const max = Number.isFinite(audio.duration) ? audio.duration : audio.currentTime + offset;
+      audio.currentTime = Math.min(max, audio.currentTime + offset);
+      setDayCurrent(audio.currentTime);
+    };
+    const handlePrevTrack = () => {
+      if (activeAudioIndex > 0) {
+        pendingPlayRef.current = true;
+        setActiveDay(audioDays[activeAudioIndex - 1].day);
+      }
+    };
+    const handleNextTrack = () => {
+      if (activeAudioIndex >= 0 && activeAudioIndex < audioDays.length - 1) {
+        pendingPlayRef.current = true;
+        setActiveDay(audioDays[activeAudioIndex + 1].day);
+      }
+    };
+
+    navigator.mediaSession.setActionHandler('play', handlePlay);
+    navigator.mediaSession.setActionHandler('pause', handlePause);
+    navigator.mediaSession.setActionHandler('seekbackward', handleSeekBackward);
+    navigator.mediaSession.setActionHandler('seekforward', handleSeekForward);
+    navigator.mediaSession.setActionHandler(
+      'previoustrack',
+      hasPrevAudioDay ? handlePrevTrack : null,
+    );
+    navigator.mediaSession.setActionHandler(
+      'nexttrack',
+      hasNextAudioDay ? handleNextTrack : null,
+    );
+
+    return () => {
+      navigator.mediaSession.setActionHandler('play', null);
+      navigator.mediaSession.setActionHandler('pause', null);
+      navigator.mediaSession.setActionHandler('seekbackward', null);
+      navigator.mediaSession.setActionHandler('seekforward', null);
+      navigator.mediaSession.setActionHandler('previoustrack', null);
+      navigator.mediaSession.setActionHandler('nexttrack', null);
+    };
+  }, [
+    activeDay,
+    activeAudioIndex,
+    audioDays,
+    hasPrevAudioDay,
+    hasNextAudioDay,
+    progress.speed,
+  ]);
+
+  // Update Media Session playbackState and positionState
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+      return;
+    }
+    navigator.mediaSession.playbackState = dayPlaying ? 'playing' : 'paused';
+    if (
+      'setPositionState' in navigator.mediaSession &&
+      Number.isFinite(dayDuration) &&
+      dayDuration > 0
+    ) {
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: dayDuration,
+          playbackRate: progress.speed,
+          position: Math.min(dayCurrent, dayDuration),
+        });
+      } catch {
+        // Ignore invalid position state on transient metadata updates
+      }
+    }
+  }, [dayPlaying, dayDuration, dayCurrent, progress.speed]);
 
   const studiedSet = useMemo(
     () => new Set(progress.studiedIds),
@@ -87,10 +319,6 @@ export default function App() {
     }));
   };
 
-  const changeSpeed = (speed: PlaybackSpeed) => {
-    setProgress((prev) => ({ ...prev, speed }));
-  };
-
   const resetProgress = () => {
     if (window.confirm('학습 진도와 오답 노트를 모두 초기화할까요?')) {
       setProgress({ studiedIds: [], wrongIds: [], speed: progress.speed });
@@ -102,17 +330,21 @@ export default function App() {
       ? manifest.days.find((d) => d.day === route.day)
       : undefined;
 
+  if (!unlocked) {
+    return <PasscodeGate onUnlock={() => setUnlocked(true)} />;
+  }
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${activeDay !== null ? 'has-bottom-player' : ''}`}>
       <header className="app-header">
         <button
           type="button"
           className="brand-btn"
           onClick={() => setRoute({ view: 'home' })}
         >
-          Eng-Study
+          노랭이 보카
         </button>
-        <span className="brand-sub">30일 개인 영단어 학습</span>
+        <span className="brand-sub">30일 영단어 학습</span>
       </header>
 
       <main className="app-main">
@@ -121,7 +353,10 @@ export default function App() {
             days={manifest.days}
             studiedSet={studiedSet}
             wrongSet={wrongSet}
+            activeDay={activeDay}
+            isDayPlaying={dayPlaying}
             onSelectDay={(day, mode) => setRoute({ view: mode, day })}
+            onPlayDay={(day) => toggleDayAudio(day)}
             onStartWrongReview={(mode) =>
               setRoute({
                 view: mode === 'study' ? 'wrong-study' : 'wrong-quiz',
@@ -136,10 +371,13 @@ export default function App() {
             title={`Day ${String(currentDayData.day).padStart(2, '0')}`}
             words={currentDayData.words}
             dayAudioUrl={currentDayData.dayAudioUrl}
+            isDayAudioPlaying={dayPlaying && activeDay === currentDayData.day}
             studiedSet={studiedSet}
             wrongSet={wrongSet}
             speed={progress.speed}
             onChangeSpeed={changeSpeed}
+            onToggleDayAudio={() => toggleDayAudio(currentDayData.day)}
+            onPauseDayAudio={pauseDayAudio}
             onToggleStudied={toggleStudied}
             onToggleWrong={toggleWrong}
             onGoQuiz={() => setRoute({ view: 'quiz', day: currentDayData.day })}
@@ -151,10 +389,12 @@ export default function App() {
           <StudyView
             title="오답 노트 복습"
             words={wrongWords}
+            isDayAudioPlaying={false}
             studiedSet={studiedSet}
             wrongSet={wrongSet}
             speed={progress.speed}
             onChangeSpeed={changeSpeed}
+            onPauseDayAudio={pauseDayAudio}
             onToggleStudied={toggleStudied}
             onToggleWrong={toggleWrong}
             onGoQuiz={() => setRoute({ view: 'wrong-quiz' })}
@@ -188,6 +428,37 @@ export default function App() {
           />
         )}
       </main>
+
+      <audio
+        ref={dayAudioRef}
+        preload="metadata"
+        onPlay={() => setDayPlaying(true)}
+        onPause={() => setDayPlaying(false)}
+        onEnded={() => setDayPlaying(false)}
+        onTimeUpdate={(e) => setDayCurrent(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => {
+          setDayDuration(e.currentTarget.duration);
+          e.currentTarget.playbackRate = progress.speed;
+        }}
+      />
+
+      {activeDay !== null && activeDayData?.dayAudioUrl && (
+        <BottomPlayerBar
+          activeDay={activeDay}
+          isPlaying={dayPlaying}
+          currentTime={dayCurrent}
+          duration={dayDuration}
+          speed={progress.speed}
+          hasPrevDay={hasPrevAudioDay}
+          hasNextDay={hasNextAudioDay}
+          onTogglePlay={() => toggleDayAudio()}
+          onPrevDay={goPrevAudioDay}
+          onNextDay={goNextAudioDay}
+          onSeek={seekDayAudio}
+          onCycleSpeed={cycleSpeed}
+          onOpenDay={(day) => setRoute({ view: 'study', day })}
+        />
+      )}
     </div>
   );
 }

@@ -152,10 +152,13 @@ function buildManifest(rootDir: string): StudyManifest {
       }
     }
 
-    // Whole-day audio track
+    // Whole-day audio track (prefer public/audio, fallback to data/audio)
     let dayAudioUrl: string | undefined;
-    const dayTrackPath = path.join(audioDir, `day${padded}.mp3`);
-    if (fs.existsSync(dayTrackPath)) {
+    const publicDayTrackPath = path.join(rootDir, 'public', 'audio', `day${padded}.mp3`);
+    const dataDayTrackPath = path.join(audioDir, `day${padded}.mp3`);
+    if (fs.existsSync(publicDayTrackPath)) {
+      dayAudioUrl = `/audio/day${padded}.mp3`;
+    } else if (fs.existsSync(dataDayTrackPath)) {
       dayAudioUrl = `/data/audio/day${padded}.mp3`;
     }
 
@@ -243,6 +246,14 @@ export function studyDataPlugin(): Plugin {
     },
     configurePreviewServer(server) {
       attachAudioMiddleware(server as unknown as ViteDevServer, rootDir);
+    },
+    generateBundle() {
+      const manifest = buildManifest(rootDir);
+      this.emitFile({
+        type: 'asset',
+        fileName: 'study-manifest.json',
+        source: JSON.stringify(manifest, null, 2),
+      });
     },
     writeBundle(options) {
       const outDir = options.dir ?? path.join(rootDir, 'dist');

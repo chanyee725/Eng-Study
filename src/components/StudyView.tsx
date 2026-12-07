@@ -5,10 +5,13 @@ interface StudyViewProps {
   title: string;
   words: WordItem[];
   dayAudioUrl?: string;
+  isDayAudioPlaying: boolean;
   studiedSet: Set<string>;
   wrongSet: Set<string>;
   speed: PlaybackSpeed;
   onChangeSpeed: (speed: PlaybackSpeed) => void;
+  onToggleDayAudio?: () => void;
+  onPauseDayAudio: () => void;
   onToggleStudied: (id: string) => void;
   onToggleWrong: (id: string) => void;
   onGoQuiz: () => void;
@@ -17,21 +20,17 @@ interface StudyViewProps {
 
 const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25];
 
-function formatTime(sec: number): string {
-  if (!Number.isFinite(sec) || sec < 0) return '0:00';
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
 export function StudyView({
   title,
   words,
   dayAudioUrl,
+  isDayAudioPlaying,
   studiedSet,
   wrongSet,
   speed,
   onChangeSpeed,
+  onToggleDayAudio,
+  onPauseDayAudio,
   onToggleStudied,
   onToggleWrong,
   onGoQuiz,
@@ -40,15 +39,9 @@ export function StudyView({
   const [index, setIndex] = useState(0);
   const [showMeaning, setShowMeaning] = useState(false);
 
-  // Per-word audio ref
+  // Per-word audio ref (for optional per-word MP3s; speechSynthesis is used as fallback)
   const wordAudioRef = useRef<HTMLAudioElement | null>(null);
   const [wordPlaying, setWordPlaying] = useState(false);
-
-  // Whole-day track audio ref & state
-  const dayAudioRef = useRef<HTMLAudioElement | null>(null);
-  const [dayPlaying, setDayPlaying] = useState(false);
-  const [dayCurrent, setDayCurrent] = useState(0);
-  const [dayDuration, setDayDuration] = useState(0);
 
   const safeIndex = Math.min(index, Math.max(0, words.length - 1));
   const currentWord = words[safeIndex];
@@ -61,9 +54,6 @@ export function StudyView({
   useEffect(() => {
     if (wordAudioRef.current) {
       wordAudioRef.current.playbackRate = speed;
-    }
-    if (dayAudioRef.current) {
-      dayAudioRef.current.playbackRate = speed;
     }
   }, [speed]);
 
@@ -86,9 +76,7 @@ export function StudyView({
 
   const playWordAudio = useCallback(() => {
     if (!currentWord) return;
-    if (dayAudioRef.current && !dayAudioRef.current.paused) {
-      dayAudioRef.current.pause();
-    }
+    onPauseDayAudio();
     if (!currentWord.audioUrl) {
       setWordPlaying(true);
       speakText(currentWord.word, () => setWordPlaying(false));
@@ -104,34 +92,21 @@ export function StudyView({
     audio.onended = () => setWordPlaying(false);
     audio.onerror = () => setWordPlaying(false);
     void audio.play().catch(() => setWordPlaying(false));
-  }, [currentWord, speed, speakText]);
+  }, [currentWord, speed, speakText, onPauseDayAudio]);
 
   const playExampleAudio = useCallback(() => {
     if (!currentWord?.example) return;
-    if (dayAudioRef.current && !dayAudioRef.current.paused) {
-      dayAudioRef.current.pause();
-    }
+    onPauseDayAudio();
     speakText(currentWord.example);
-  }, [currentWord, speakText]);
-
-  const toggleDayAudio = useCallback(() => {
-    const audio = dayAudioRef.current;
-    if (!audio) return;
-    if (audio.paused) {
-      audio.playbackRate = speed;
-      void audio.play().catch(() => setDayPlaying(false));
-    } else {
-      audio.pause();
-    }
-  }, [speed]);
+  }, [currentWord, speakText, onPauseDayAudio]);
 
   const handlePlayShortcut = useCallback(() => {
     if (currentWord) {
       playWordAudio();
-    } else if (dayAudioUrl) {
-      toggleDayAudio();
+    } else if (dayAudioUrl && onToggleDayAudio) {
+      onToggleDayAudio();
     }
-  }, [currentWord, dayAudioUrl, playWordAudio, toggleDayAudio]);
+  }, [currentWord, dayAudioUrl, playWordAudio, onToggleDayAudio]);
 
   const goPrev = useCallback(() => {
     setIndex((i) => Math.max(0, i - 1));
@@ -203,64 +178,33 @@ export function StudyView({
         </button>
       </div>
 
-      {/* Speed & Day Track Player */}
+      {/* Speed & Day Track Trigger */}
       <div className="audio-panel">
-        <div className="speed-group" role="group" aria-label="재생 속도">
-          <span className="muted-label">속도</span>
-          {SPEEDS.map((s) => (
-            <button
-              key={s}
-              type="button"
-              className={`btn btn-xs ${speed === s ? 'btn-primary' : 'btn-ghost'}`}
-              onClick={() => onChangeSpeed(s)}
-            >
-              {s}x
-            </button>
-          ))}
-        </div>
+        <div className="audio-panel-row">
+          <div className="speed-group" role="group" aria-label="재생 속도">
+            <span className="muted-label">속도</span>
+            {SPEEDS.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={`btn btn-xs ${speed === s ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => onChangeSpeed(s)}
+              >
+                {s}x
+              </button>
+            ))}
+          </div>
 
-        {dayAudioUrl && (
-          <div className="day-player">
-            <audio
-              ref={dayAudioRef}
-              src={dayAudioUrl}
-              onPlay={() => setDayPlaying(true)}
-              onPause={() => setDayPlaying(false)}
-              onEnded={() => setDayPlaying(false)}
-              onTimeUpdate={(e) => setDayCurrent(e.currentTarget.currentTime)}
-              onLoadedMetadata={(e) => {
-                setDayDuration(e.currentTarget.duration);
-                e.currentTarget.playbackRate = speed;
-              }}
-            />
+          {dayAudioUrl && onToggleDayAudio && (
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={toggleDayAudio}
+              onClick={onToggleDayAudio}
             >
-              {dayPlaying ? '일시정지' : '전체 음원'}
+              {isDayAudioPlaying ? '⏸ 배경음 정지' : '▶ 배경음 듣기'}
             </button>
-            <input
-              type="range"
-              className="seek-bar"
-              min={0}
-              max={dayDuration || 0}
-              step={0.1}
-              value={dayCurrent}
-              aria-label="음원 위치 탐색"
-              onChange={(e) => {
-                const t = Number(e.target.value);
-                setDayCurrent(t);
-                if (dayAudioRef.current) {
-                  dayAudioRef.current.currentTime = t;
-                }
-              }}
-            />
-            <span className="time-label">
-              {formatTime(dayCurrent)} / {formatTime(dayDuration)}
-            </span>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Word Card */}

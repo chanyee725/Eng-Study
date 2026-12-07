@@ -4,7 +4,10 @@ interface DayListProps {
   days: DayData[];
   studiedSet: Set<string>;
   wrongSet: Set<string>;
+  activeDay: number | null;
+  isDayPlaying: boolean;
   onSelectDay: (day: number, mode: 'study' | 'quiz') => void;
+  onPlayDay: (day: number) => void;
   onStartWrongReview: (mode: 'study' | 'quiz') => void;
   onResetProgress: () => void;
 }
@@ -13,7 +16,10 @@ export function DayList({
   days,
   studiedSet,
   wrongSet,
+  activeDay,
+  isDayPlaying,
   onSelectDay,
+  onPlayDay,
   onStartWrongReview,
   onResetProgress,
 }: DayListProps) {
@@ -104,7 +110,22 @@ export function DayList({
                   Day {String(d.day).padStart(2, '0')}
                 </span>
                 <div className="day-badges">
-                  {hasAudio && <span className="badge badge-audio">음성</span>}
+                  {d.dayAudioUrl ? (
+                    <button
+                      type="button"
+                      className={`badge badge-audio badge-audio-btn ${
+                        activeDay === d.day && isDayPlaying ? 'is-playing' : ''
+                      }`}
+                      onClick={() => onPlayDay(d.day)}
+                      aria-label={`Day ${d.day} 배경 음원 ${
+                        activeDay === d.day && isDayPlaying ? '일시정지' : '재생'
+                      }`}
+                    >
+                      {activeDay === d.day && isDayPlaying ? '⏸ 재생중' : '▶ 음성'}
+                    </button>
+                  ) : (
+                    hasAudio && <span className="badge badge-audio">음성</span>
+                  )}
                   {wrongInDay > 0 && (
                     <span className="badge badge-wrong">오답 {wrongInDay}</span>
                   )}
