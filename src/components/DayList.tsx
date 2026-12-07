@@ -93,7 +93,7 @@ export function DayList({
           <CardContent className="text-sm">
             <p>
               <strong>단어 파일이 없습니다.</strong> <code>data/words/day01.csv</code> ~{' '}
-              <code>day30.csv</code> 또는 <code>data/words.csv</code> 파일을 추가한 뒤
+              <code>day40.csv</code> 또는 <code>data/words.csv</code> 파일을 추가한 뒤
               새로고침하세요.
             </p>
           </CardContent>

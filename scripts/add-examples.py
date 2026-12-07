@@ -2,7 +2,7 @@
 """Fill the empty `example` column of data/words/dayNN.csv with Gemini (agy, a light model).
 
 One agy call per day; days whose rows all have an example are skipped, so a rerun costs nothing.
-Usage: python3 scripts/add-examples.py [--model gemini-4-hydrogen-low] [--days 1-30]
+Usage: python3 scripts/add-examples.py [--model gemini-4-hydrogen-low] [--days 1-40]
 """
 
 import argparse
@@ -41,7 +41,7 @@ def ask(model: str, rows: list[dict]) -> list[dict]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="gemini-4-hydrogen-low")
-    ap.add_argument("--days", default="1-30")
+    ap.add_argument("--days", default="1-40")
     args = ap.parse_args()
     for n in days(args.days):
         path = WORDS / f"day{n:02d}.csv"

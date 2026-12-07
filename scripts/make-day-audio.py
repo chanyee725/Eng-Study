@@ -245,7 +245,7 @@ async def main_async(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate dayNN.mp3 audio from CSVs")
-    parser.add_argument("--day", type=int, default=None, help="Generate only for day N (1-30)")
+    parser.add_argument("--day", type=int, default=None, help="Generate only for day N (1-40)")
     parser.add_argument("--force", action="store_true", help="Overwrite existing MP3 files")
     args = parser.parse_args()
     asyncio.run(main_async(args))

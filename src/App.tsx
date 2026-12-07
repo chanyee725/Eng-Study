@@ -238,7 +238,7 @@ export default function App() {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: `Day ${activeDay}`,
       artist: '노랭이 보카',
-      album: '30일 영단어',
+      album: '40일 영단어',
       artwork: [
         { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
         { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
@@ -468,7 +468,7 @@ export default function App() {
             onClick={() => navigate('/')}
           >
             <span className="text-lg font-bold">노랭이 보카</span>
-            <span className="text-xs text-muted-foreground">30일 영단어</span>
+            <span className="text-xs text-muted-foreground">40일 영단어</span>
           </button>
           <ThemeToggle />
         </div>

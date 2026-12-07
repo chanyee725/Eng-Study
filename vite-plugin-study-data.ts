@@ -66,7 +66,7 @@ function buildManifest(rootDir: string): StudyManifest {
   const audioDir = path.join(dataDir, 'audio');
 
   const dayWordsMap = new Map<number, WordItem[]>();
-  for (let d = 1; d <= 30; d++) {
+  for (let d = 1; d <= 40; d++) {
     dayWordsMap.set(d, []);
   }
 
@@ -83,7 +83,7 @@ function buildManifest(rootDir: string): StudyManifest {
       const rows = parseCsv(fs.readFileSync(csvPath, 'utf-8'));
       rows.forEach((row, idx) => {
         const dayNum = Number.parseInt(row.day ?? '', 10);
-        if (dayNum >= 1 && dayNum <= 30) {
+        if (dayNum >= 1 && dayNum <= 40) {
           dayWordsMap.get(dayNum)!.push({
             id: `d${padDay(dayNum)}-${row.word.toLowerCase()}-${idx}`,
             day: dayNum,
@@ -97,9 +97,9 @@ function buildManifest(rootDir: string): StudyManifest {
     }
   }
 
-  // 2. Check per-day CSV files: data/words/day01.csv ... day30.csv
+  // 2. Check per-day CSV files: data/words/day01.csv ... day40.csv
   if (fs.existsSync(wordsDir)) {
-    for (let d = 1; d <= 30; d++) {
+    for (let d = 1; d <= 40; d++) {
       const candidates = [
         path.join(wordsDir, `day${padDay(d)}.csv`),
         path.join(wordsDir, `day${d}.csv`),
@@ -129,7 +129,7 @@ function buildManifest(rootDir: string): StudyManifest {
   const days: DayData[] = [];
   let totalWords = 0;
 
-  for (let d = 1; d <= 30; d++) {
+  for (let d = 1; d <= 40; d++) {
     const padded = padDay(d);
     const words = dayWordsMap.get(d)!;
 
