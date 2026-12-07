@@ -116,6 +116,7 @@ export default function App() {
   const [dayPlaying, setDayPlaying] = useState(false);
   const [dayCurrent, setDayCurrent] = useState(0);
   const [dayDuration, setDayDuration] = useState(0);
+  const [dayError, setDayError] = useState(false);
   const pendingPlayRef = useRef(false);
 
   useEffect(() => {
@@ -154,6 +155,7 @@ export default function App() {
       audio.currentTime = 0;
       setDayCurrent(0);
       setDayDuration(0);
+      setDayError(false);
     }
     audio.playbackRate = progress.speed;
     if (pendingPlayRef.current) {
@@ -512,8 +514,13 @@ export default function App() {
         onPause={() => setDayPlaying(false)}
         onEnded={() => setDayPlaying(false)}
         onTimeUpdate={(e) => setDayCurrent(e.currentTarget.currentTime)}
+        onError={() => {
+          setDayError(true);
+          setDayPlaying(false);
+        }}
         onLoadedMetadata={(e) => {
           setDayDuration(e.currentTarget.duration);
+          setDayError(!Number.isFinite(e.currentTarget.duration));
           e.currentTarget.playbackRate = progress.speed;
         }}
       />
@@ -524,6 +531,7 @@ export default function App() {
           isPlaying={dayPlaying}
           currentTime={dayCurrent}
           duration={dayDuration}
+          unavailable={dayError}
           speed={progress.speed}
           hasPrevDay={hasPrevAudioDay}
           hasNextDay={hasNextAudioDay}

@@ -7,6 +7,8 @@ interface BottomPlayerBarProps {
   isPlaying: boolean;
   currentTime: number;
   duration: number;
+  /** Audio failed to load or has no finite duration */
+  unavailable?: boolean;
   speed: PlaybackSpeed;
   hasPrevDay: boolean;
   hasNextDay: boolean;
@@ -30,6 +32,7 @@ export function BottomPlayerBar({
   isPlaying,
   currentTime,
   duration,
+  unavailable = false,
   speed,
   hasPrevDay,
   hasNextDay,
@@ -78,6 +81,7 @@ export function BottomPlayerBar({
             <Button
               size="icon"
               className="rounded-full"
+              disabled={unavailable}
               onClick={onTogglePlay}
               aria-label={isPlaying ? '일시정지' : '재생'}
             >
@@ -95,20 +99,24 @@ export function BottomPlayerBar({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
-          <span className="w-9">{formatTime(currentTime)}</span>
-          <input
-            type="range"
-            className="h-1 flex-1 accent-primary"
-            min={0}
-            max={duration || 0}
-            step={0.5}
-            value={Math.min(currentTime, duration || 0)}
-            aria-label="음원 위치 탐색"
-            onChange={(e) => onSeek(Number(e.target.value))}
-          />
-          <span className="w-9 text-right">{formatTime(duration)}</span>
-        </div>
+        {unavailable ? (
+          <p className="text-xs text-muted-foreground">음원을 불러올 수 없어요</p>
+        ) : (
+          <div className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
+            <span className="w-9">{formatTime(currentTime)}</span>
+            <input
+              type="range"
+              className="h-1 flex-1 accent-primary"
+              min={0}
+              max={duration || 0}
+              step={0.5}
+              value={Math.min(currentTime, duration || 0)}
+              aria-label="음원 위치 탐색"
+              onChange={(e) => onSeek(Number(e.target.value))}
+            />
+            <span className="w-9 text-right">{formatTime(duration)}</span>
+          </div>
+        )}
       </div>
     </aside>
   );
