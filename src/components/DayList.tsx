@@ -3,10 +3,10 @@ import type { DayData } from '../types';
 interface DayListProps {
   days: DayData[];
   studiedSet: Set<string>;
-  wrongSet: Set<string>;
+  wrongByDay: Record<string, string[]>;
   activeDay: number | null;
   isDayPlaying: boolean;
-  onSelectDay: (day: number, mode: 'study' | 'quiz') => void;
+  onSelectDay: (day: number, mode: 'study' | 'quiz' | 'wrong-quiz') => void;
   onPlayDay: (day: number) => void;
   onStartWrongReview: (mode: 'study' | 'quiz') => void;
   onResetProgress: () => void;
@@ -15,7 +15,7 @@ interface DayListProps {
 export function DayList({
   days,
   studiedSet,
-  wrongSet,
+  wrongByDay,
   activeDay,
   isDayPlaying,
   onSelectDay,
@@ -28,7 +28,10 @@ export function DayList({
     (sum, d) => sum + d.words.filter((w) => studiedSet.has(w.id)).length,
     0,
   );
-  const wrongCount = wrongSet.size;
+  const wrongCount = Object.values(wrongByDay).reduce(
+    (sum, ids) => sum + ids.length,
+    0,
+  );
 
   return (
     <div className="container">
@@ -93,7 +96,8 @@ export function DayList({
         {days.map((d) => {
           const count = d.words.length;
           const studied = d.words.filter((w) => studiedSet.has(w.id)).length;
-          const wrongInDay = d.words.filter((w) => wrongSet.has(w.id)).length;
+          const dayWrongIds = wrongByDay[String(d.day)] ?? [];
+          const wrongInDay = dayWrongIds.length;
           const pct = count > 0 ? Math.round((studied / count) * 100) : 0;
           const hasAudio =
             Boolean(d.dayAudioUrl) || d.words.some((w) => Boolean(w.audioUrl));
@@ -159,6 +163,15 @@ export function DayList({
                   퀴즈
                 </button>
               </div>
+              {wrongInDay > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-warn btn-sm day-wrong-quiz-btn"
+                  onClick={() => onSelectDay(d.day, 'wrong-quiz')}
+                >
+                  오답 퀴즈 ({wrongInDay})
+                </button>
+              )}
             </div>
           );
         })}

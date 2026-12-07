@@ -13,7 +13,7 @@ type ActiveRoute =
   | { view: 'study'; day: number }
   | { view: 'quiz'; day: number }
   | { view: 'wrong-study' }
-  | { view: 'wrong-quiz' };
+  | { view: 'wrong-quiz'; day?: number };
 
 const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25];
 
@@ -258,8 +258,8 @@ export default function App() {
     [progress.studiedIds],
   );
   const wrongSet = useMemo(
-    () => new Set(progress.wrongIds),
-    [progress.wrongIds],
+    () => new Set(Object.values(progress.wrongByDay).flat()),
+    [progress.wrongByDay],
   );
 
   const allWords = useMemo<WordItem[]>(
@@ -267,22 +267,24 @@ export default function App() {
     [],
   );
 
+  const dayOfWord = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const d of manifest.days) for (const w of d.words) map.set(w.id, d.day);
+    return map;
+  }, []);
+
   const wrongWords = useMemo(
     () => allWords.filter((w) => wrongSet.has(w.id)),
     [allWords, wrongSet],
   );
 
-  const toggleStudied = (id: string) => {
-    setProgress((prev) => {
-      const exists = prev.studiedIds.includes(id);
-      return {
-        ...prev,
-        studiedIds: exists
-          ? prev.studiedIds.filter((x) => x !== id)
-          : [...prev.studiedIds, id],
-      };
-    });
-  };
+  const dayWrongWords = useCallback(
+    (day: number) => {
+      const ids = new Set(progress.wrongByDay[String(day)] ?? []);
+      return allWords.filter((w) => ids.has(w.id));
+    },
+    [allWords, progress.wrongByDay],
+  );
 
   const addStudied = (id: string) => {
     setProgress((prev) =>
@@ -292,36 +294,60 @@ export default function App() {
     );
   };
 
-  const toggleWrong = (id: string) => {
+  const addWrong = (id: string) => {
+    const day = dayOfWord.get(id);
+    if (day == null) return;
     setProgress((prev) => {
-      const exists = prev.wrongIds.includes(id);
+      const key = String(day);
+      const list = prev.wrongByDay[key] ?? [];
+      const { [id]: _drop, ...streak } = prev.wrongCorrectStreak;
+      void _drop;
       return {
         ...prev,
-        wrongIds: exists
-          ? prev.wrongIds.filter((x) => x !== id)
-          : [...prev.wrongIds, id],
+        wrongByDay: list.includes(id)
+          ? prev.wrongByDay
+          : { ...prev.wrongByDay, [key]: [...list, id] },
+        wrongCorrectStreak: streak,
       };
     });
   };
 
-  const addWrong = (id: string) => {
-    setProgress((prev) =>
-      prev.wrongIds.includes(id)
-        ? prev
-        : { ...prev, wrongIds: [...prev.wrongIds, id] },
-    );
+  const markKnown = (word: WordItem) => addStudied(word.id);
+  const markUnknown = (word: WordItem) => addWrong(word.id);
+
+  /** Records a correct wrong-quiz answer. Returns true when the word left the wrong list (2nd correct). */
+  const recordWrongCorrect = (id: string): boolean => {
+    const day = dayOfWord.get(id);
+    const streak = (progress.wrongCorrectStreak[id] ?? 0) + 1;
+    const removed = streak >= 2;
+    setProgress((prev) => {
+      const { [id]: _drop, ...rest } = prev.wrongCorrectStreak;
+      void _drop;
+      if (!removed || day == null) {
+        return { ...prev, wrongCorrectStreak: { ...rest, [id]: streak } };
+      }
+      const key = String(day);
+      const list = (prev.wrongByDay[key] ?? []).filter((x) => x !== id);
+      const wrongByDay = { ...prev.wrongByDay };
+      if (list.length > 0) wrongByDay[key] = list;
+      else delete wrongByDay[key];
+      return { ...prev, wrongByDay, wrongCorrectStreak: rest };
+    });
+    return removed;
   };
 
-  const removeWrong = (id: string) => {
-    setProgress((prev) => ({
-      ...prev,
-      wrongIds: prev.wrongIds.filter((x) => x !== id),
-    }));
-  };
+  const toggleHideMeaning = () =>
+    setProgress((prev) => ({ ...prev, hideMeaning: !prev.hideMeaning }));
 
   const resetProgress = () => {
     if (window.confirm('학습 진도와 오답 노트를 모두 초기화할까요?')) {
-      setProgress({ studiedIds: [], wrongIds: [], speed: progress.speed });
+      setProgress({
+        studiedIds: [],
+        wrongByDay: {},
+        wrongCorrectStreak: {},
+        speed: progress.speed,
+        hideMeaning: progress.hideMeaning,
+      });
     }
   };
 
@@ -352,7 +378,7 @@ export default function App() {
           <DayList
             days={manifest.days}
             studiedSet={studiedSet}
-            wrongSet={wrongSet}
+            wrongByDay={progress.wrongByDay}
             activeDay={activeDay}
             isDayPlaying={dayPlaying}
             onSelectDay={(day, mode) => setRoute({ view: mode, day })}
@@ -378,9 +404,12 @@ export default function App() {
             onChangeSpeed={changeSpeed}
             onToggleDayAudio={() => toggleDayAudio(currentDayData.day)}
             onPauseDayAudio={pauseDayAudio}
-            onToggleStudied={toggleStudied}
-            onToggleWrong={toggleWrong}
+            hideMeaning={progress.hideMeaning}
+            onToggleHideMeaning={toggleHideMeaning}
+            onMarkKnown={markKnown}
+            onMarkUnknown={markUnknown}
             onGoQuiz={() => setRoute({ view: 'quiz', day: currentDayData.day })}
+            onGoWrongQuiz={() => setRoute({ view: 'wrong-quiz', day: currentDayData.day })}
             onBack={() => setRoute({ view: 'home' })}
           />
         )}
@@ -395,8 +424,10 @@ export default function App() {
             speed={progress.speed}
             onChangeSpeed={changeSpeed}
             onPauseDayAudio={pauseDayAudio}
-            onToggleStudied={toggleStudied}
-            onToggleWrong={toggleWrong}
+            hideMeaning={progress.hideMeaning}
+            onToggleHideMeaning={toggleHideMeaning}
+            onMarkKnown={markKnown}
+            onMarkUnknown={markUnknown}
             onGoQuiz={() => setRoute({ view: 'wrong-quiz' })}
             onBack={() => setRoute({ view: 'home' })}
           />
@@ -410,20 +441,20 @@ export default function App() {
             isReviewMode={false}
             onRecordWrong={addWrong}
             onRecordStudied={addStudied}
-            onRemoveFromWrong={removeWrong}
+            onReviewCorrect={recordWrongCorrect}
             onBack={() => setRoute({ view: 'home' })}
           />
         )}
 
         {route.view === 'wrong-quiz' && (
           <QuizView
-            title="오답 노트"
-            words={wrongWords}
+            title={route.day != null ? `Day ${String(route.day).padStart(2, '0')} 오답` : '오답 노트'}
+            words={route.day != null ? dayWrongWords(route.day) : wrongWords}
             allWords={allWords}
             isReviewMode={true}
             onRecordWrong={addWrong}
             onRecordStudied={addStudied}
-            onRemoveFromWrong={removeWrong}
+            onReviewCorrect={recordWrongCorrect}
             onBack={() => setRoute({ view: 'home' })}
           />
         )}

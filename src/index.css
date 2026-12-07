@@ -790,3 +790,41 @@ kbd {
   width: 100%;
   min-height: 48px;
 }
+
+/* ---- Classcard-style flashcard ---- */
+.study-topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.study-title { margin: 0; font-size: 1.05rem; }
+.study-progress-card { margin-bottom: 8px; }
+.study-progress-meta { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.study-counts { display: flex; gap: 6px; }
+.count-pill { font-size: 0.8rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
+.count-pill.known { background: var(--success-bg); color: var(--success); }
+.count-pill.unknown { background: var(--danger-bg); color: var(--danger); }
+.study-controls-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.toggle-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+.flashcard { position: relative; touch-action: pan-y; user-select: none; transition: transform 0.2s ease, opacity 0.2s ease; min-height: 340px; display: flex; flex-direction: column; justify-content: center; gap: 18px; text-align: center; }
+.flashcard.is-dragging { transition: none; }
+.flashcard.swipe-right { box-shadow: 0 0 0 2px var(--success); }
+.flashcard.swipe-left { box-shadow: 0 0 0 2px var(--danger); }
+.flashcard-center { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.flashcard .word-text { font-size: 2.4rem; margin: 0; word-break: break-word; }
+.flashcard-meaning { display: flex; flex-direction: column; gap: 12px; }
+.flashcard-meaning .meaning-text { font-size: 1.35rem; font-weight: 600; margin: 0; }
+.flashcard-example { font-size: 0.9rem; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.flashcard-example p { margin: 0; }
+.example-ko-text { font-size: 0.85rem; }
+.meaning-mask-btn { border: 1px dashed var(--border); background: var(--bg); color: var(--muted); border-radius: var(--radius); padding: 18px; font-size: 1rem; cursor: pointer; }
+.swipe-badge { position: absolute; top: 12px; font-weight: 700; padding: 2px 10px; border-radius: 8px; }
+.swipe-badge.right { right: 12px; background: var(--success-bg); color: var(--success); }
+.swipe-badge.left { left: 12px; background: var(--danger-bg); color: var(--danger); }
+.flashcard-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.action-unknown, .action-known { padding: 14px; font-weight: 700; border: 0; border-radius: var(--radius); cursor: pointer; }
+.action-unknown { background: var(--danger-bg); color: var(--danger); }
+.action-known { background: var(--success-bg); color: var(--success); }
+.flashcard-done { align-items: center; }
+.done-stats { display: flex; gap: 12px; justify-content: center; }
+.done-stat { display: flex; flex-direction: column; padding: 10px 18px; border-radius: var(--radius); }
+.done-stat.known { background: var(--success-bg); color: var(--success); }
+.done-stat.unknown { background: var(--danger-bg); color: var(--danger); }
+.done-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.day-wrong-quiz-btn { margin-top: 8px; width: 100%; }

@@ -4,9 +4,36 @@ const STORAGE_KEY = 'eng-study-progress-v1';
 
 const DEFAULT_PROGRESS: StudyProgress = {
   studiedIds: [],
-  wrongIds: [],
+  wrongByDay: {},
+  wrongCorrectStreak: {},
   speed: 1,
+  hideMeaning: false,
 };
+
+function sanitizeWrongByDay(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, string[]> = {};
+  for (const [dayKey, ids] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(ids)) {
+      const validIds = ids.filter((id): id is string => typeof id === 'string');
+      if (validIds.length > 0) {
+        result[dayKey] = Array.from(new Set(validIds));
+      }
+    }
+  }
+  return result;
+}
+
+function sanitizeStreak(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, number> = {};
+  for (const [id, count] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof count === 'number' && Number.isFinite(count) && count > 0) {
+      result[id] = Math.floor(count);
+    }
+  }
+  return result;
+}
 
 export function loadProgress(): StudyProgress {
   try {
@@ -19,8 +46,10 @@ export function loadProgress(): StudyProgress {
         : 1;
     return {
       studiedIds: Array.isArray(parsed.studiedIds) ? parsed.studiedIds : [],
-      wrongIds: Array.isArray(parsed.wrongIds) ? parsed.wrongIds : [],
+      wrongByDay: sanitizeWrongByDay(parsed.wrongByDay),
+      wrongCorrectStreak: sanitizeStreak(parsed.wrongCorrectStreak),
       speed,
+      hideMeaning: Boolean(parsed.hideMeaning),
     };
   } catch {
     return { ...DEFAULT_PROGRESS };

@@ -25,8 +25,12 @@ export type PlaybackSpeed = 0.75 | 1 | 1.25;
 export interface StudyProgress {
   /** Word IDs marked as studied/known */
   studiedIds: string[];
-  /** Word IDs in the wrong-word review list */
-  wrongIds: string[];
+  /** Unknown (wrong) word IDs stored per day (keyed by day number string) */
+  wrongByDay: Record<string, string[]>;
+  /** Consecutive correct answer count per word ID in wrong-answer quiz */
+  wrongCorrectStreak: Record<string, number>;
   /** Preferred audio playback speed */
   speed: PlaybackSpeed;
+  /** Hide meaning until tap in study flashcard mode (default false) */
+  hideMeaning: boolean;
 }

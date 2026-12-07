@@ -10,7 +10,8 @@ interface QuizViewProps {
   isReviewMode: boolean;
   onRecordWrong: (id: string) => void;
   onRecordStudied: (id: string) => void;
-  onRemoveFromWrong: (id: string) => void;
+  /** Wrong-quiz only: returns true when this correct answer removed the word from the wrong list */
+  onReviewCorrect: (id: string) => boolean;
   onBack: () => void;
 }
 
@@ -30,7 +31,7 @@ export function QuizView({
   isReviewMode,
   onRecordWrong,
   onRecordStudied,
-  onRemoveFromWrong,
+  onReviewCorrect,
   onBack,
 }: QuizViewProps) {
   const [mode, setMode] = useState<QuizMode>('choice');
@@ -40,6 +41,7 @@ export function QuizView({
   const [spellingInput, setSpellingInput] = useState('');
   const [answered, setAnswered] = useState(false);
   const [isCorrect, setIsCorrect] = useState(false);
+  const [removedFromWrong, setRemovedFromWrong] = useState(false);
   const [correctCount, setCorrectCount] = useState(0);
   const [wrongSessionWords, setWrongSessionWords] = useState<WordItem[]>([]);
   const [finished, setFinished] = useState(false);
@@ -82,7 +84,7 @@ export function QuizView({
       setCorrectCount((c) => c + 1);
       onRecordStudied(current.id);
       if (isReviewMode) {
-        onRemoveFromWrong(current.id);
+        setRemovedFromWrong(onReviewCorrect(current.id));
       }
     } else {
       setWrongSessionWords((prev) => [...prev, current]);
@@ -117,6 +119,7 @@ export function QuizView({
       setSpellingInput('');
       setAnswered(false);
       setIsCorrect(false);
+      setRemovedFromWrong(false);
     }
   };
 
@@ -259,7 +262,9 @@ export function QuizView({
                 <p>
                   {isCorrect
                     ? isReviewMode
-                      ? '정답입니다! (오답 노트에서 제외됨)'
+                      ? (removedFromWrong
+                        ? '정답입니다! 2번 연속 정답 → 오답 노트에서 제외'
+                        : '정답입니다! 한 번 더 맞히면 오답 노트에서 제외')
                       : '정답입니다!'
                     : `오답입니다. 정답: ${current.word}`}
                 </p>
