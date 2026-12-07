@@ -56,6 +56,15 @@ function parseCsv(content: string): Record<string, string>[] {
   return rows;
 }
 
+/** Keep in sync with word_slug() in scripts/make-word-audio.py */
+function wordSlug(word: string): string {
+  return word
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 function padDay(day: number): string {
   return String(day).padStart(2, '0');
 }
@@ -145,8 +154,18 @@ function buildManifest(rootDir: string): StudyManifest {
       }
     }
 
+    // Pronunciation files from scripts/make-word-audio.py (public/audio/dayNN/<slug>.mp3)
+    const publicWordFolder = path.join(rootDir, 'public', 'audio', `day${padded}`);
+    const publicWordFiles =
+      fs.existsSync(publicWordFolder) && fs.statSync(publicWordFolder).isDirectory()
+        ? new Set(fs.readdirSync(publicWordFolder))
+        : new Set<string>();
+
     for (const item of words) {
-      const matched = wordAudioMap.get(item.word.trim().toLowerCase());
+      const slug = wordSlug(item.word);
+      const matched = slug && publicWordFiles.has(`${slug}.mp3`)
+        ? `/audio/day${padded}/${slug}.mp3`
+        : wordAudioMap.get(item.word.trim().toLowerCase());
       if (matched) {
         item.audioUrl = matched;
       }
