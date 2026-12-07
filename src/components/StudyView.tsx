@@ -1,4 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Pause, Play, Settings, Volume2 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
+import { Progress } from '@/components/ui/progress';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
 import type { PlaybackSpeed, WordItem } from '../types';
 
 interface StudyViewProps {
@@ -10,6 +20,8 @@ interface StudyViewProps {
   wrongSet: Set<string>;
   speed: PlaybackSpeed;
   hideMeaning: boolean;
+  index: number;
+  onIndexChange: (index: number) => void;
   onChangeSpeed: (speed: PlaybackSpeed) => void;
   onToggleHideMeaning: () => void;
   onToggleDayAudio?: () => void;
@@ -33,6 +45,8 @@ export function StudyView({
   wrongSet,
   speed,
   hideMeaning,
+  index,
+  onIndexChange,
   onChangeSpeed,
   onToggleHideMeaning,
   onToggleDayAudio,
@@ -43,7 +57,6 @@ export function StudyView({
   onGoWrongQuiz,
   onBack,
 }: StudyViewProps) {
-  const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -61,12 +74,8 @@ export function StudyView({
   const unknownCount = words.filter((w) => wrongSet.has(w.id)).length;
 
   useEffect(() => {
-    setIndex(0);
     setRevealed(false);
-    setDragX(0);
-    setIsDragging(false);
-    setExitDirection(null);
-  }, [title]);
+  }, [index]);
 
   useEffect(() => {
     if (wordAudioRef.current) {
@@ -142,13 +151,13 @@ export function StudyView({
         window.clearTimeout(advanceTimerRef.current);
       }
       advanceTimerRef.current = window.setTimeout(() => {
-        setIndex((prev) => prev + 1);
+        onIndexChange(index + 1);
         setRevealed(false);
         setDragX(0);
         setExitDirection(null);
       }, 150);
     },
-    [currentWord, exitDirection, onMarkKnown, onMarkUnknown],
+    [currentWord, exitDirection, index, onIndexChange, onMarkKnown, onMarkUnknown],
   );
 
   const handleMarkKnown = useCallback(() => {
@@ -241,143 +250,147 @@ export function StudyView({
   };
 
   const restartStudy = () => {
-    setIndex(0);
+    onIndexChange(0);
     setRevealed(false);
     setDragX(0);
     setIsDragging(false);
     setExitDirection(null);
   };
 
+  const topBar = (
+    <div className="flex items-center justify-between gap-2">
+      <Button variant="ghost" size="sm" onClick={onBack}>
+        <ArrowLeft /> 목록
+      </Button>
+      <h2 className="truncate text-base font-semibold">{title}</h2>
+      <div className="flex items-center gap-1">
+        <Sheet>
+          <SheetTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="학습 설정">
+              <Settings />
+            </Button>
+          </SheetTrigger>
+          <SheetContent side="bottom" className="mx-auto max-w-xl rounded-t-xl">
+            <SheetHeader>
+              <SheetTitle>학습 설정</SheetTitle>
+              <SheetDescription>카드 표시와 재생 속도를 바꿉니다.</SheetDescription>
+            </SheetHeader>
+            <div className="flex flex-col gap-4 px-4 pb-6">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="hide-meaning">뜻 가리기</Label>
+                <Switch
+                  id="hide-meaning"
+                  checked={hideMeaning}
+                  onCheckedChange={onToggleHideMeaning}
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium">재생 속도</span>
+                <Tabs
+                  value={String(speed)}
+                  onValueChange={(v) => onChangeSpeed(Number(v) as PlaybackSpeed)}
+                >
+                  <TabsList>
+                    {SPEEDS.map((sp) => (
+                      <TabsTrigger key={sp} value={String(sp)}>
+                        {sp}x
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              </div>
+              {dayAudioUrl && onToggleDayAudio && (
+                <Button variant="outline" onClick={onToggleDayAudio}>
+                  {isDayAudioPlaying ? <Pause /> : <Play />}
+                  {isDayAudioPlaying ? '배경음 일시정지' : '배경음 재생'}
+                </Button>
+              )}
+            </div>
+          </SheetContent>
+        </Sheet>
+        <Button variant="secondary" size="sm" onClick={onGoQuiz}>
+          퀴즈
+        </Button>
+      </div>
+    </div>
+  );
+
   if (words.length === 0) {
     return (
-      <div className="container study-container">
-        <div className="view-header">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
-            ← 목록
-          </button>
-          <h2>{title}</h2>
-          <span />
-        </div>
-        <div className="empty-banner">학습할 단어가 없습니다.</div>
+      <div className="flex flex-col gap-4">
+        {topBar}
+        <Card>
+          <CardContent className="text-center text-sm text-muted-foreground">
+            학습할 단어가 없습니다.
+          </CardContent>
+        </Card>
       </div>
     );
   }
 
   const progressCurrent = isCompleted ? words.length : index + 1;
   const progressPct = Math.round((progressCurrent / words.length) * 100);
-  const swipeHint =
-    dragX > 24 ? 'right' : dragX < -24 ? 'left' : null;
+  const swipeHint = dragX > 24 ? 'right' : dragX < -24 ? 'left' : null;
   const meaningVisible = !hideMeaning || revealed;
 
   return (
-    <div className="container study-container">
-      {/* Top Bar */}
-      <div className="study-topbar">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
-          ← 목록
-        </button>
-        <h2 className="study-title">{title}</h2>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onGoQuiz}>
-          퀴즈
-        </button>
-      </div>
+    <div className="flex flex-col gap-3">
+      {topBar}
 
-      {/* Progress Bar & Day Known/Unknown Counts */}
-      <div className="study-progress-card">
-        <div className="study-progress-meta">
-          <span className="counter-pill">
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between text-sm">
+          <span className="font-medium tabular-nums">
             {progressCurrent} / {words.length}
           </span>
-          <div className="study-counts">
-            <span className="count-pill known">알아요 {knownCount}</span>
-            <span className="count-pill unknown">몰라요 {unknownCount}</span>
+          <div className="flex gap-1.5">
+            <Badge variant="outline" className="border-success/40 text-success">
+              알아요 {knownCount}
+            </Badge>
+            <Badge variant="outline" className="border-destructive/40 text-destructive">
+              몰라요 {unknownCount}
+            </Badge>
           </div>
         </div>
-        <div className="progress-track">
-          <div className="progress-fill" style={{ width: `${progressPct}%` }} />
-        </div>
-      </div>
-
-      {/* Settings Row: Hide Meaning Toggle, Speed, Day Audio */}
-      <div className="study-controls-bar">
-        <label className="toggle-pill">
-          <input
-            type="checkbox"
-            checked={hideMeaning}
-            onChange={onToggleHideMeaning}
-          />
-          <span>뜻 가리기</span>
-        </label>
-
-        <div className="speed-group" role="group" aria-label="재생 속도">
-          {SPEEDS.map((s) => (
-            <button
-              key={s}
-              type="button"
-              className={`btn btn-xs ${speed === s ? 'btn-primary' : 'btn-ghost'}`}
-              onClick={() => onChangeSpeed(s)}
-            >
-              {s}x
-            </button>
-          ))}
-        </div>
-
-        {dayAudioUrl && onToggleDayAudio && (
-          <button
-            type="button"
-            className="btn btn-xs btn-secondary"
-            onClick={onToggleDayAudio}
-          >
-            {isDayAudioPlaying ? '⏸ 배경음' : '▶ 배경음'}
-          </button>
-        )}
+        <Progress value={progressPct} />
       </div>
 
       {isCompleted ? (
-        <div className="word-card flashcard-done">
-          <h2>{title} 학습 완료!</h2>
-          <div className="done-stats">
-            <div className="done-stat known">
-              <span>알아요</span>
-              <strong>{knownCount}</strong>
+        <Card className="items-center py-8 text-center">
+          <CardContent className="flex flex-col items-center gap-5">
+            <h2 className="text-xl font-semibold">{title} 학습 완료!</h2>
+            <div className="flex gap-3">
+              <div className="rounded-lg bg-muted px-5 py-3 text-success">
+                <p className="text-xs">알아요</p>
+                <p className="text-2xl font-semibold tabular-nums">{knownCount}</p>
+              </div>
+              <div className="rounded-lg bg-muted px-5 py-3 text-destructive">
+                <p className="text-xs">몰라요</p>
+                <p className="text-2xl font-semibold tabular-nums">{unknownCount}</p>
+              </div>
             </div>
-            <div className="done-stat unknown">
-              <span>몰라요</span>
-              <strong>{unknownCount}</strong>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="secondary" onClick={restartStudy}>
+                처음부터 다시
+              </Button>
+              {unknownCount > 0 && onGoWrongQuiz && (
+                <Button onClick={onGoWrongQuiz}>오답 퀴즈 ({unknownCount})</Button>
+              )}
+              <Button variant="ghost" onClick={onBack}>
+                목록으로
+              </Button>
             </div>
-          </div>
-          <div className="done-actions">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={restartStudy}
-            >
-              처음부터 다시
-            </button>
-            {unknownCount > 0 && onGoWrongQuiz && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={onGoWrongQuiz}
-              >
-                오답 퀴즈 ({unknownCount})
-              </button>
-            )}
-            <button type="button" className="btn btn-ghost" onClick={onBack}>
-              목록으로
-            </button>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
       ) : (
         currentWord && (
           <>
-            {/* Classcard-style Flashcard */}
-            <div
-              className={`word-card flashcard ${
-                isDragging ? 'is-dragging' : ''
-              } ${swipeHint === 'right' ? 'swipe-right' : ''} ${
-                swipeHint === 'left' ? 'swipe-left' : ''
-              }`}
+            <Card
+              className={cn(
+                'relative min-h-[22rem] touch-pan-y select-none justify-center gap-6 py-8 text-center',
+                !isDragging && 'transition-[transform,opacity] duration-200',
+                swipeHint === 'right' && 'ring-2 ring-success',
+                swipeHint === 'left' && 'ring-2 ring-destructive',
+              )}
               style={{
                 transform: `translateX(${dragX}px) rotate(${dragX * 0.035}deg)`,
                 opacity: exitDirection ? 0.25 : 1,
@@ -388,74 +401,86 @@ export function StudyView({
               onPointerCancel={handlePointerUp}
             >
               {swipeHint && (
-                <div className={`swipe-badge ${swipeHint}`}>
-                  {swipeHint === 'right' ? '알아요 ✓' : '몰라요 ✕'}
-                </div>
+                <Badge
+                  className={cn(
+                    'absolute top-3',
+                    swipeHint === 'right'
+                      ? 'right-3 bg-success text-background'
+                      : 'left-3 bg-destructive text-background',
+                  )}
+                >
+                  {swipeHint === 'right' ? '알아요' : '몰라요'}
+                </Badge>
               )}
 
-              <div className="flashcard-center">
-                <h1 className="word-text">{currentWord.word}</h1>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs audio-word-btn"
+              <CardContent className="flex flex-col items-center gap-3">
+                <h1 className="break-words text-5xl font-bold tracking-tight">
+                  {currentWord.word}
+                </h1>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground"
                   onClick={playWordAudio}
                   aria-label="단어 발음 듣기"
                 >
-                  {wordPlaying ? '🔊 재생 중...' : '🔊 발음 듣기'}
-                </button>
-              </div>
+                  <Volume2 />
+                  {wordPlaying ? '재생 중...' : '발음 듣기'}
+                </Button>
+              </CardContent>
 
-              {meaningVisible ? (
-                <div className="flashcard-meaning">
-                  <p className="meaning-text">{currentWord.meaning}</p>
-                  {currentWord.example && (
-                    <div className="flashcard-example">
-                      <p className="example-text">{currentWord.example}</p>
-                      {currentWord.example_ko && (
-                        <p className="example-ko-text">{currentWord.example_ko}</p>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-xs example-audio-btn"
-                        onClick={playExampleAudio}
-                      >
-                        예문 듣기
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="meaning-mask-btn"
-                  onClick={() => setRevealed(true)}
-                >
-                  <span>탭하여 뜻 보기</span>
-                </button>
-              )}
-            </div>
+              <CardContent className="flex flex-col items-center gap-3">
+                {meaningVisible ? (
+                  <>
+                    <p className="text-2xl font-semibold">{currentWord.meaning}</p>
+                    {currentWord.example && (
+                      <div className="flex flex-col items-center gap-1 text-sm text-muted-foreground">
+                        <p>{currentWord.example}</p>
+                        {currentWord.example_ko && (
+                          <p className="text-xs">{currentWord.example_ko}</p>
+                        )}
+                        <Button variant="ghost" size="xs" onClick={playExampleAudio}>
+                          예문 듣기
+                        </Button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <Button
+                    variant="outline"
+                    className="h-16 w-full border-dashed text-muted-foreground"
+                    onClick={() => setRevealed(true)}
+                  >
+                    탭하여 뜻 보기
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
 
-            {/* Bottom Action Buttons: 몰라요 (left) / 알아요 (right) */}
-            <div className="flashcard-actions">
-              <button
-                type="button"
-                className="btn action-unknown"
+            <div className="grid grid-cols-2 gap-3">
+              <Button
+                variant="outline"
+                size="lg"
+                className="h-14 border-destructive/40 text-base text-destructive hover:text-destructive"
                 onClick={handleMarkUnknown}
               >
-                ← 몰라요
-              </button>
-              <button
-                type="button"
-                className="btn action-known"
+                <ArrowLeft /> 몰라요
+              </Button>
+              <Button
+                variant="outline"
+                size="lg"
+                className="h-14 border-success/40 text-base text-success hover:text-success"
                 onClick={handleMarkKnown}
               >
-                알아요 →
-              </button>
+                알아요 <ArrowRight />
+              </Button>
             </div>
 
-            <p className="shortcut-hint">
-              스와이프 또는 <kbd>←</kbd> 몰라요 · <kbd>→</kbd> 알아요 ·{' '}
-              <kbd>Space</kbd> 듣기
+            <p className="hidden text-center text-xs text-muted-foreground md:block">
+              <kbd>←</kbd> 몰라요 · <kbd>→</kbd> 알아요 · <kbd>Space</kbd> 듣기
+            </p>
+            <p className="text-center text-xs text-muted-foreground md:hidden">
+              카드를 좌우로 밀어 넘기세요
             </p>
           </>
         )

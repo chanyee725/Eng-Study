@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import manifest from 'virtual:study-data';
 import { BottomPlayerBar } from './components/BottomPlayerBar';
 import { DayList } from './components/DayList';
@@ -6,21 +6,103 @@ import { isPasscodeUnlocked, PasscodeGate } from './components/PasscodeGate';
 import { QuizView } from './components/QuizView';
 import { StudyView } from './components/StudyView';
 import { loadProgress, saveProgress } from './storage';
+import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
+import { ThemeToggle } from './components/ThemeToggle';
 import type { PlaybackSpeed, StudyProgress, WordItem } from './types';
 
-type ActiveRoute =
-  | { view: 'home' }
-  | { view: 'study'; day: number }
-  | { view: 'quiz'; day: number }
-  | { view: 'wrong-study' }
-  | { view: 'wrong-quiz'; day?: number };
-
 const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25];
+
+const dayLabel = (day: number) => `Day ${String(day).padStart(2, '0')}`;
+
+interface AppCtxValue {
+  progress: StudyProgress;
+  studiedSet: Set<string>;
+  wrongSet: Set<string>;
+  wrongWords: WordItem[];
+  allWords: WordItem[];
+  dayWrongWords: (day: number) => WordItem[];
+  dayPlaying: boolean;
+  activeDay: number | null;
+  changeSpeed: (speed: PlaybackSpeed) => void;
+  toggleHideMeaning: () => void;
+  toggleDayAudio: (day?: number) => void;
+  pauseDayAudio: () => void;
+  markKnown: (word: WordItem) => void;
+  markUnknown: (word: WordItem) => void;
+  addStudied: (id: string) => void;
+  addWrong: (id: string) => void;
+  recordWrongCorrect: (id: string) => boolean;
+}
+
+const AppCtx = createContext<AppCtxValue>(null as unknown as AppCtxValue);
+
+// Route-bound screens: read the day from the URL so reload keeps the screen.
+// Module-level so their identity is stable across App re-renders (audio ticks).
+function StudyRoute({ wrongOnly }: { wrongOnly?: boolean }) {
+  const c = useContext(AppCtx);
+  const navigate = useNavigate();
+  const { n } = useParams();
+  const [search, setSearch] = useSearchParams();
+  const day = Number(n);
+  const dayData = manifest.days.find((d) => d.day === day);
+  if (!wrongOnly && !dayData) return <Navigate to="/" replace />;
+  const index = Math.max(0, Number.parseInt(search.get('i') ?? '0', 10) || 0);
+  return (
+    <StudyView
+      key={wrongOnly ? 'wrong' : day}
+      title={wrongOnly ? '오답 노트 복습' : dayLabel(day)}
+      words={wrongOnly ? c.wrongWords : dayData!.words}
+      dayAudioUrl={wrongOnly ? undefined : dayData!.dayAudioUrl}
+      isDayAudioPlaying={!wrongOnly && c.dayPlaying && c.activeDay === day}
+      studiedSet={c.studiedSet}
+      wrongSet={c.wrongSet}
+      speed={c.progress.speed}
+      hideMeaning={c.progress.hideMeaning}
+      index={index}
+      onIndexChange={(i) => setSearch({ i: String(i) }, { replace: true })}
+      onChangeSpeed={c.changeSpeed}
+      onToggleHideMeaning={c.toggleHideMeaning}
+      onToggleDayAudio={wrongOnly ? undefined : () => c.toggleDayAudio(day)}
+      onPauseDayAudio={c.pauseDayAudio}
+      onMarkKnown={c.markKnown}
+      onMarkUnknown={c.markUnknown}
+      onGoQuiz={() => navigate(wrongOnly ? '/wrong' : `/day/${day}/quiz`)}
+      onGoWrongQuiz={() => navigate(wrongOnly ? '/wrong' : `/day/${day}/wrong`)}
+      onBack={() => navigate('/')}
+    />
+  );
+}
+
+function QuizRoute({ mode }: { mode: 'day' | 'day-wrong' | 'wrong' }) {
+  const c = useContext(AppCtx);
+  const navigate = useNavigate();
+  const { n } = useParams();
+  const day = Number(n);
+  const dayData = manifest.days.find((d) => d.day === day);
+  if (mode !== 'wrong' && !dayData) return <Navigate to="/" replace />;
+  const words =
+    mode === 'day' ? dayData!.words : mode === 'day-wrong' ? c.dayWrongWords(day) : c.wrongWords;
+  const title = mode === 'day' ? dayLabel(day) : mode === 'day-wrong' ? `${dayLabel(day)} 오답` : '오답 노트';
+  return (
+    <QuizView
+      key={`${mode}-${n ?? ''}`}
+      title={title}
+      words={words}
+      allWords={c.allWords}
+      isReviewMode={mode !== 'day'}
+      onRecordWrong={c.addWrong}
+      onRecordStudied={c.addStudied}
+      onReviewCorrect={c.recordWrongCorrect}
+      onBack={() => navigate('/')}
+    />
+  );
+}
+
 
 export default function App() {
   const [unlocked, setUnlocked] = useState<boolean>(() => isPasscodeUnlocked());
   const [progress, setProgress] = useState<StudyProgress>(() => loadProgress());
-  const [route, setRoute] = useState<ActiveRoute>({ view: 'home' });
+  const navigate = useNavigate();
 
   // Single persistent HTMLAudioElement for background day playback
   const dayAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -340,7 +422,7 @@ export default function App() {
     setProgress((prev) => ({ ...prev, hideMeaning: !prev.hideMeaning }));
 
   const resetProgress = () => {
-    if (window.confirm('학습 진도와 오답 노트를 모두 초기화할까요?')) {
+    {
       setProgress({
         studiedIds: [],
         wrongByDay: {},
@@ -351,113 +433,76 @@ export default function App() {
     }
   };
 
-  const currentDayData =
-    route.view === 'study' || route.view === 'quiz'
-      ? manifest.days.find((d) => d.day === route.day)
-      : undefined;
+  const ctx: AppCtxValue = {
+    progress,
+    studiedSet,
+    wrongSet,
+    wrongWords,
+    allWords,
+    dayWrongWords,
+    dayPlaying,
+    activeDay,
+    changeSpeed,
+    toggleHideMeaning,
+    toggleDayAudio,
+    pauseDayAudio,
+    markKnown,
+    markUnknown,
+    addStudied,
+    addWrong,
+    recordWrongCorrect,
+  };
 
   if (!unlocked) {
     return <PasscodeGate onUnlock={() => setUnlocked(true)} />;
   }
 
   return (
-    <div className={`app-shell ${activeDay !== null ? 'has-bottom-player' : ''}`}>
-      <header className="app-header">
-        <button
-          type="button"
-          className="brand-btn"
-          onClick={() => setRoute({ view: 'home' })}
-        >
-          노랭이 보카
-        </button>
-        <span className="brand-sub">30일 영단어 학습</span>
+    <AppCtx.Provider value={ctx}>
+    <div className={`min-h-dvh bg-background ${activeDay !== null ? 'pb-32' : ''}`}>
+      <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
+        <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-2">
+          <button
+            type="button"
+            className="flex items-baseline gap-2"
+            onClick={() => navigate('/')}
+          >
+            <span className="text-lg font-bold">노랭이 보카</span>
+            <span className="text-xs text-muted-foreground">30일 영단어</span>
+          </button>
+          <ThemeToggle />
+        </div>
       </header>
 
-      <main className="app-main">
-        {route.view === 'home' && (
-          <DayList
-            days={manifest.days}
-            studiedSet={studiedSet}
-            wrongByDay={progress.wrongByDay}
-            activeDay={activeDay}
-            isDayPlaying={dayPlaying}
-            onSelectDay={(day, mode) => setRoute({ view: mode, day })}
-            onPlayDay={(day) => toggleDayAudio(day)}
-            onStartWrongReview={(mode) =>
-              setRoute({
-                view: mode === 'study' ? 'wrong-study' : 'wrong-quiz',
-              })
+      <main className="mx-auto w-full max-w-xl px-4 py-4">
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <DayList
+                days={manifest.days}
+                studiedSet={studiedSet}
+                wrongByDay={progress.wrongByDay}
+                activeDay={activeDay}
+                isDayPlaying={dayPlaying}
+                onSelectDay={(day, mode) =>
+                  navigate(`/day/${day}/${mode === 'wrong-quiz' ? 'wrong' : mode}`)
+                }
+                onPlayDay={(day) => toggleDayAudio(day)}
+                onStartWrongReview={(mode) =>
+                  navigate(mode === 'study' ? '/wrong/study' : '/wrong')
+                }
+                onResetProgress={resetProgress}
+              />
             }
-            onResetProgress={resetProgress}
           />
-        )}
-
-        {route.view === 'study' && currentDayData && (
-          <StudyView
-            title={`Day ${String(currentDayData.day).padStart(2, '0')}`}
-            words={currentDayData.words}
-            dayAudioUrl={currentDayData.dayAudioUrl}
-            isDayAudioPlaying={dayPlaying && activeDay === currentDayData.day}
-            studiedSet={studiedSet}
-            wrongSet={wrongSet}
-            speed={progress.speed}
-            onChangeSpeed={changeSpeed}
-            onToggleDayAudio={() => toggleDayAudio(currentDayData.day)}
-            onPauseDayAudio={pauseDayAudio}
-            hideMeaning={progress.hideMeaning}
-            onToggleHideMeaning={toggleHideMeaning}
-            onMarkKnown={markKnown}
-            onMarkUnknown={markUnknown}
-            onGoQuiz={() => setRoute({ view: 'quiz', day: currentDayData.day })}
-            onGoWrongQuiz={() => setRoute({ view: 'wrong-quiz', day: currentDayData.day })}
-            onBack={() => setRoute({ view: 'home' })}
-          />
-        )}
-
-        {route.view === 'wrong-study' && (
-          <StudyView
-            title="오답 노트 복습"
-            words={wrongWords}
-            isDayAudioPlaying={false}
-            studiedSet={studiedSet}
-            wrongSet={wrongSet}
-            speed={progress.speed}
-            onChangeSpeed={changeSpeed}
-            onPauseDayAudio={pauseDayAudio}
-            hideMeaning={progress.hideMeaning}
-            onToggleHideMeaning={toggleHideMeaning}
-            onMarkKnown={markKnown}
-            onMarkUnknown={markUnknown}
-            onGoQuiz={() => setRoute({ view: 'wrong-quiz' })}
-            onBack={() => setRoute({ view: 'home' })}
-          />
-        )}
-
-        {route.view === 'quiz' && currentDayData && (
-          <QuizView
-            title={`Day ${String(currentDayData.day).padStart(2, '0')}`}
-            words={currentDayData.words}
-            allWords={allWords}
-            isReviewMode={false}
-            onRecordWrong={addWrong}
-            onRecordStudied={addStudied}
-            onReviewCorrect={recordWrongCorrect}
-            onBack={() => setRoute({ view: 'home' })}
-          />
-        )}
-
-        {route.view === 'wrong-quiz' && (
-          <QuizView
-            title={route.day != null ? `Day ${String(route.day).padStart(2, '0')} 오답` : '오답 노트'}
-            words={route.day != null ? dayWrongWords(route.day) : wrongWords}
-            allWords={allWords}
-            isReviewMode={true}
-            onRecordWrong={addWrong}
-            onRecordStudied={addStudied}
-            onReviewCorrect={recordWrongCorrect}
-            onBack={() => setRoute({ view: 'home' })}
-          />
-        )}
+          <Route path="/day/:n/study" element={<StudyRoute />} />
+          <Route path="/day/:n/quiz" element={<QuizRoute mode="day" />} />
+          <Route path="/day/:n/wrong" element={<QuizRoute mode="day-wrong" />} />
+          <Route path="/wrong/study" element={<StudyRoute wrongOnly />} />
+          <Route path="/wrong" element={<QuizRoute mode="wrong" />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
       </main>
 
       <audio
@@ -487,9 +532,10 @@ export default function App() {
           onNextDay={goNextAudioDay}
           onSeek={seekDayAudio}
           onCycleSpeed={cycleSpeed}
-          onOpenDay={(day) => setRoute({ view: 'study', day })}
+          onOpenDay={(day) => navigate(`/day/${day}/study`)}
         />
       )}
     </div>
+    </AppCtx.Provider>
   );
 }

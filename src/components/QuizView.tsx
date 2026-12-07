@@ -1,4 +1,11 @@
 import { useMemo, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
 import type { WordItem } from '../types';
 
 type QuizMode = 'choice' | 'spelling';
@@ -73,6 +80,7 @@ export function QuizView({
     setCorrectCount(0);
     setWrongSessionWords([]);
     setFinished(false);
+    setRemovedFromWrong(false);
   };
 
   const handleAnswer = (correct: boolean) => {
@@ -123,166 +131,154 @@ export function QuizView({
     }
   };
 
+  const header = (
+    <div className="flex items-center justify-between gap-2">
+      <Button variant="ghost" size="sm" onClick={onBack}>
+        <ArrowLeft /> 목록
+      </Button>
+      <h2 className="truncate text-base font-semibold">{title} 퀴즈</h2>
+      <Tabs value={mode} onValueChange={(v) => restart(v as QuizMode)}>
+        <TabsList>
+          <TabsTrigger value="choice">객관식</TabsTrigger>
+          <TabsTrigger value="spelling">스펠링</TabsTrigger>
+        </TabsList>
+      </Tabs>
+    </div>
+  );
+
   if (words.length === 0) {
     return (
-      <div className="container">
-        <div className="view-header">
-          <button type="button" className="btn btn-ghost" onClick={onBack}>
-            ← 목록으로
-          </button>
-          <h2>{title} 퀴즈</h2>
-        </div>
-        <div className="empty-banner">퀴즈를 풀 단어가 없습니다.</div>
+      <div className="flex flex-col gap-4">
+        {header}
+        <Card>
+          <CardContent className="text-center text-sm text-muted-foreground">
+            퀴즈를 풀 단어가 없습니다.
+          </CardContent>
+        </Card>
       </div>
     );
   }
 
   return (
-    <div className="container study-container">
-      <div className="view-header">
-        <button type="button" className="btn btn-ghost" onClick={onBack}>
-          ← 목록으로
-        </button>
-        <h2>{title} 퀴즈</h2>
-        <div className="mode-toggle">
-          <button
-            type="button"
-            className={`btn btn-xs ${mode === 'choice' ? 'btn-primary' : 'btn-ghost'}`}
-            onClick={() => restart('choice')}
-          >
-            객관식
-          </button>
-          <button
-            type="button"
-            className={`btn btn-xs ${mode === 'spelling' ? 'btn-primary' : 'btn-ghost'}`}
-            onClick={() => restart('spelling')}
-          >
-            스펠링
-          </button>
-        </div>
-      </div>
+    <div className="flex flex-col gap-3">
+      {header}
 
       {finished ? (
-        <div className="word-card quiz-result">
-          <h2>퀴즈 완료!</h2>
-          <p className="result-score">
-            정답률: <strong>{correctCount}</strong> / {questions.length} (
-            {Math.round((correctCount / questions.length) * 100)}%)
-          </p>
-          {wrongSessionWords.length > 0 ? (
-            <div className="wrong-summary">
-              <p className="muted">틀린 단어는 오답 노트에 저장되었습니다.</p>
-              <ul className="wrong-list">
-                {wrongSessionWords.map((w) => (
-                  <li key={w.id}>
-                    <strong>{w.word}</strong> — {w.meaning}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <p className="success-text">모든 단어를 맞혔습니다!</p>
-          )}
-          <div className="card-nav">
-            <button type="button" className="btn btn-secondary" onClick={onBack}>
-              목록으로
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => restart()}
-            >
-              다시 풀기
-            </button>
-          </div>
-        </div>
-      ) : (
-        current && (
-          <div className="word-card">
-            <div className="word-card-top">
-              <span className="counter-pill">
-                문제 {index + 1} / {questions.length}
-              </span>
-              <span className="muted-label">
-                {mode === 'choice' ? '뜻 보고 단어 고르기' : '뜻 보고 스펠링 쓰기'}
-              </span>
-            </div>
-
-            <div className="quiz-prompt">
-              <p className="meaning-text">{current.meaning}</p>
-            </div>
-
-            {mode === 'choice' ? (
-              <div className="choice-grid">
-                {choices.map((opt) => {
-                  const isTarget =
-                    opt.word.toLowerCase() === current.word.toLowerCase();
-                  const isPicked = selectedChoice === opt.word;
-                  let cls = 'choice-btn';
-                  if (answered) {
-                    if (isTarget) cls += ' choice-correct';
-                    else if (isPicked) cls += ' choice-wrong';
-                  }
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={cls}
-                      disabled={answered}
-                      onClick={() => handleChoiceClick(opt.word)}
-                    >
-                      {opt.word}
-                    </button>
-                  );
-                })}
+        <Card className="py-8 text-center">
+          <CardContent className="flex flex-col items-center gap-4">
+            <h2 className="text-xl font-semibold">퀴즈 완료!</h2>
+            <p>
+              정답률 <strong className="tabular-nums">{correctCount}</strong> / {questions.length} (
+              {Math.round((correctCount / questions.length) * 100)}%)
+            </p>
+            {wrongSessionWords.length > 0 ? (
+              <div className="w-full text-left">
+                <p className="mb-2 text-sm text-muted-foreground">
+                  틀린 단어는 오답 노트에 저장되었습니다.
+                </p>
+                <ul className="flex flex-col gap-1 text-sm">
+                  {wrongSessionWords.map((w) => (
+                    <li key={w.id}>
+                      <strong>{w.word}</strong> — {w.meaning}
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : (
-              <form className="spelling-form" onSubmit={handleSpellingSubmit}>
-                <input
-                  type="text"
-                  className="spelling-input"
-                  value={spellingInput}
-                  onChange={(e) => setSpellingInput(e.target.value)}
-                  placeholder="영어 단어를 입력하세요"
-                  autoFocus
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                />
-                <button type="submit" className="btn btn-primary">
-                  {answered ? '다음 문제 →' : '확인'}
-                </button>
-              </form>
+              <p className="text-success">모든 단어를 맞혔습니다!</p>
             )}
-
-            {answered && (
-              <div
-                className={`quiz-feedback ${isCorrect ? 'feedback-ok' : 'feedback-err'}`}
-              >
-                <p>
-                  {isCorrect
-                    ? isReviewMode
-                      ? (removedFromWrong
-                        ? '정답입니다! 2번 연속 정답 → 오답 노트에서 제외'
-                        : '정답입니다! 한 번 더 맞히면 오답 노트에서 제외')
-                      : '정답입니다!'
-                    : `오답입니다. 정답: ${current.word}`}
-                </p>
-                {current.example && (
-                  <p className="example-text">{current.example}</p>
-                )}
-                {mode === 'choice' && (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={goNext}
-                  >
-                    {index + 1 >= questions.length ? '결과 보기' : '다음 문제 →'}
-                  </button>
-                )}
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={onBack}>
+                목록으로
+              </Button>
+              <Button onClick={() => restart()}>다시 풀기</Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        current && (
+          <Card className="gap-5 py-6">
+            <CardContent className="flex flex-col gap-5">
+              <div className="flex items-center justify-between">
+                <Badge variant="outline" className="tabular-nums">
+                  문제 {index + 1} / {questions.length}
+                </Badge>
+                <span className="text-xs text-muted-foreground">
+                  {mode === 'choice' ? '뜻 보고 단어 고르기' : '뜻 보고 스펠링 쓰기'}
+                </span>
               </div>
-            )}
-          </div>
+
+              <p className="py-4 text-center text-3xl font-bold">{current.meaning}</p>
+
+              {mode === 'choice' ? (
+                <div className="grid grid-cols-1 gap-2">
+                  {choices.map((opt) => {
+                    const isTarget = opt.word.toLowerCase() === current.word.toLowerCase();
+                    const isPicked = selectedChoice === opt.word;
+                    return (
+                      <Button
+                        key={opt.id}
+                        variant="outline"
+                        size="lg"
+                        className={cn(
+                          'h-12 justify-start text-base',
+                          answered && isTarget && 'border-success bg-success/10 text-success',
+                          answered && !isTarget && isPicked && 'border-destructive bg-destructive/10 text-destructive',
+                        )}
+                        disabled={answered}
+                        onClick={() => handleChoiceClick(opt.word)}
+                      >
+                        {opt.word}
+                      </Button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <form className="flex gap-2" onSubmit={handleSpellingSubmit}>
+                  <Input
+                    value={spellingInput}
+                    onChange={(e) => setSpellingInput(e.target.value)}
+                    placeholder="영어 단어를 입력하세요"
+                    autoFocus
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    className="h-11 text-base"
+                  />
+                  <Button type="submit" className="h-11">
+                    {answered ? '다음' : '확인'}
+                  </Button>
+                </form>
+              )}
+
+              {answered && (
+                <div
+                  className={cn(
+                    'flex flex-col gap-2 rounded-lg border p-3 text-sm',
+                    isCorrect ? 'border-success/40 text-success' : 'border-destructive/40 text-destructive',
+                  )}
+                >
+                  <p className="font-medium">
+                    {isCorrect
+                      ? isReviewMode
+                        ? removedFromWrong
+                          ? '정답입니다! 2번 연속 정답 → 오답 노트에서 제외'
+                          : '정답입니다! 한 번 더 맞히면 오답 노트에서 제외'
+                        : '정답입니다!'
+                      : `오답입니다. 정답: ${current.word}`}
+                  </p>
+                  {current.example && (
+                    <p className="text-muted-foreground">{current.example}</p>
+                  )}
+                  {mode === 'choice' && (
+                    <Button size="sm" onClick={goNext}>
+                      {index + 1 >= questions.length ? '결과 보기' : '다음 문제'}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         )
       )}
     </div>

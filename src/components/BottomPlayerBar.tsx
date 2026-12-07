@@ -1,3 +1,5 @@
+import { Pause, Play, SkipBack, SkipForward } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import type { PlaybackSpeed } from '../types';
 
 interface BottomPlayerBarProps {
@@ -39,61 +41,65 @@ export function BottomPlayerBar({
   onOpenDay,
 }: BottomPlayerBarProps) {
   return (
-    <aside className="bottom-player" aria-label="배경 음원 플레이어">
-      <div className="bottom-player-inner">
-        <div className="bottom-player-top">
+    <aside
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
+      aria-label="배경 음원 플레이어"
+    >
+      <div className="mx-auto flex max-w-xl flex-col gap-1 px-3 py-2">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            className="player-track-btn"
+            className="flex min-w-0 flex-col text-left"
             onClick={() => onOpenDay(activeDay)}
           >
-            <span className="player-track-title">Day {activeDay}</span>
-            <span className="player-track-sub">노랭이 보카</span>
+            <span className="truncate text-sm font-semibold">Day {activeDay}</span>
+            <span className="truncate text-xs text-muted-foreground">노랭이 보카</span>
           </button>
 
-          <div className="player-controls">
-            <button
-              type="button"
-              className="btn btn-ghost player-speed-btn"
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-12 tabular-nums"
               onClick={onCycleSpeed}
               aria-label={`재생 속도 ${speed}배`}
             >
               {speed}x
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost player-icon-btn"
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
               disabled={!hasPrevDay}
               onClick={onPrevDay}
               aria-label="이전 Day"
             >
-              ⏮
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary player-play-btn"
+              <SkipBack />
+            </Button>
+            <Button
+              size="icon"
+              className="rounded-full"
               onClick={onTogglePlay}
               aria-label={isPlaying ? '일시정지' : '재생'}
             >
-              {isPlaying ? '⏸' : '▶'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost player-icon-btn"
+              {isPlaying ? <Pause /> : <Play />}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
               disabled={!hasNextDay}
               onClick={onNextDay}
               aria-label="다음 Day"
             >
-              ⏭
-            </button>
+              <SkipForward />
+            </Button>
           </div>
         </div>
 
-        <div className="bottom-player-seek">
-          <span className="time-label">{formatTime(currentTime)}</span>
+        <div className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
+          <span className="w-9">{formatTime(currentTime)}</span>
           <input
             type="range"
-            className="seek-bar"
+            className="h-1 flex-1 accent-primary"
             min={0}
             max={duration || 0}
             step={0.5}
@@ -101,7 +107,7 @@ export function BottomPlayerBar({
             aria-label="음원 위치 탐색"
             onChange={(e) => onSeek(Number(e.target.value))}
           />
-          <span className="time-label">{formatTime(duration)}</span>
+          <span className="w-9 text-right">{formatTime(duration)}</span>
         </div>
       </div>
     </aside>
