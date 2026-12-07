@@ -1,3 +1,38 @@
 # Eng-Study
 
-30일 영어 단어 학습 웹앱 (개인용).
+개인용 30일 영어 단어 학습 웹앱입니다. 모든 학습 데이터는 사용자가 직접 `data/` 폴더에 넣어 사용하며, 외부 사이트에서 데이터를 내려받지 않습니다. (`data/` 폴더는 `.gitignore`에 포함되어 있습니다.)
+
+## 파일 넣는 위치
+
+### 1. 단어 CSV 파일 (UTF-8)
+아래 두 방식 중 하나를 선택해 `data/`에 넣으세요.
+
+- **Day별 파일**: `data/words/day01.csv` ~ `data/words/day30.csv`
+  - 컬럼: `word,meaning,example`
+- **통합 파일**: `data/words.csv` (또는 `data/words/words.csv`)
+  - 컬럼: `day,word,meaning,example`
+
+예시 파일은 `samples/` 폴더에서 확인할 수 있습니다.
+
+### 2. 음성 MP3 파일 (선택)
+- **단어별 음원**: `data/audio/day01/단어.mp3` (예: `data/audio/day01/lumina.mp3` — 파일명이 `word`와 일치하면 자동 연결)
+- **Day 전체 트랙**: `data/audio/day01.mp3` ~ `data/audio/day30.mp3`
+
+## 실행 및 빌드
+
+```bash
+npm install
+npm run dev
+```
+
+프로덕션 빌드 및 타입 체크:
+
+```bash
+npm run typecheck
+npm run build
+```
+
+## 단축키 (학습 화면)
+- `Space`: 음원 재생 / 일시정지
+- `Enter`: 뜻 및 예문 보기 / 숨기기
+- `←` / `→`: 이전 / 다음 단어
