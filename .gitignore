@@ -3,3 +3,7 @@ node_modules/
 dist/
 .dispatch/
 *.tsbuildinfo
+.env
+.env.*
+.vercel
+public/audio/
