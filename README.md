@@ -8,7 +8,8 @@
 아래 두 방식 중 하나를 선택해 `data/`에 넣으세요.
 
 - **Day별 파일**: `data/words/day01.csv` ~ `data/words/day30.csv`
-  - 컬럼: `word,meaning,example`
+  - 컬럼: `word,meaning,example,example_ko`
+  - 원본 `data/source/yellow.xlsx`를 `data/words/dayNN.csv`로 변환해 사용하며, 빈 예문/해석은 `python3 scripts/add-examples.py [--model gemini-4-hydrogen-low] [--days 1-30]`로 채울 수 있습니다. (이미 채워진 Day는 건너뜁니다.)
 - **통합 파일**: `data/words.csv` (또는 `data/words/words.csv`)
   - 컬럼: `day,word,meaning,example`
 

@@ -4,6 +4,7 @@ export interface WordItem {
   word: string;
   meaning: string;
   example: string;
+  example_ko?: string;
   audioUrl?: string;
 }
 

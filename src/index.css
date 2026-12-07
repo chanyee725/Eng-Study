@@ -444,6 +444,12 @@ kbd {
   color: var(--muted);
 }
 
+.example-ko-text {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
 .reveal-btn {
   width: 100%;
   padding: 14px;

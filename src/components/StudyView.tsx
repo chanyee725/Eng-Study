@@ -67,10 +67,32 @@ export function StudyView({
     }
   }, [speed]);
 
+  const speakText = useCallback(
+    (text: string, onEnd?: () => void) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        onEnd?.();
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'en-US';
+      utter.rate = speed;
+      utter.onend = () => onEnd?.();
+      utter.onerror = () => onEnd?.();
+      window.speechSynthesis.speak(utter);
+    },
+    [speed],
+  );
+
   const playWordAudio = useCallback(() => {
-    if (!currentWord?.audioUrl) return;
+    if (!currentWord) return;
     if (dayAudioRef.current && !dayAudioRef.current.paused) {
       dayAudioRef.current.pause();
+    }
+    if (!currentWord.audioUrl) {
+      setWordPlaying(true);
+      speakText(currentWord.word, () => setWordPlaying(false));
+      return;
     }
     if (!wordAudioRef.current) {
       wordAudioRef.current = new Audio();
@@ -82,7 +104,15 @@ export function StudyView({
     audio.onended = () => setWordPlaying(false);
     audio.onerror = () => setWordPlaying(false);
     void audio.play().catch(() => setWordPlaying(false));
-  }, [currentWord, speed]);
+  }, [currentWord, speed, speakText]);
+
+  const playExampleAudio = useCallback(() => {
+    if (!currentWord?.example) return;
+    if (dayAudioRef.current && !dayAudioRef.current.paused) {
+      dayAudioRef.current.pause();
+    }
+    speakText(currentWord.example);
+  }, [currentWord, speakText]);
 
   const toggleDayAudio = useCallback(() => {
     const audio = dayAudioRef.current;
@@ -96,7 +126,7 @@ export function StudyView({
   }, [speed]);
 
   const handlePlayShortcut = useCallback(() => {
-    if (currentWord?.audioUrl) {
+    if (currentWord) {
       playWordAudio();
     } else if (dayAudioUrl) {
       toggleDayAudio();
@@ -259,15 +289,13 @@ export function StudyView({
 
         <div className="word-main">
           <h1 className="word-text">{currentWord.word}</h1>
-          {currentWord.audioUrl && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm audio-word-btn"
-              onClick={playWordAudio}
-            >
-              {wordPlaying ? '재생 중...' : '단어 듣기 (Space)'}
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm audio-word-btn"
+            onClick={playWordAudio}
+          >
+            {wordPlaying ? '재생 중...' : '단어 듣기 (Space)'}
+          </button>
         </div>
 
         <div className="meaning-box">
@@ -275,7 +303,19 @@ export function StudyView({
             <>
               <p className="meaning-text">{currentWord.meaning}</p>
               {currentWord.example && (
-                <p className="example-text">{currentWord.example}</p>
+                <>
+                  <p className="example-text">{currentWord.example}</p>
+                  {currentWord.example_ko && (
+                    <p className="example-ko-text">{currentWord.example_ko}</p>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm audio-word-btn"
+                    onClick={playExampleAudio}
+                  >
+                    예문 듣기
+                  </button>
+                </>
               )}
             </>
           ) : (

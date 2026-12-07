@@ -90,6 +90,7 @@ function buildManifest(rootDir: string): StudyManifest {
             word: row.word,
             meaning: row.meaning ?? '',
             example: row.example ?? '',
+            example_ko: row.example_ko ?? '',
           });
         }
       });
@@ -115,6 +116,7 @@ function buildManifest(rootDir: string): StudyManifest {
               word: row.word,
               meaning: row.meaning ?? '',
               example: row.example ?? '',
+              example_ko: row.example_ko ?? '',
             });
           });
           break;
