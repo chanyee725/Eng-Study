@@ -33,4 +33,9 @@ export interface StudyProgress {
   speed: PlaybackSpeed;
   /** Hide meaning until tap in study flashcard mode (default false) */
   hideMeaning: boolean;
+  /** Days whose first learning pass (just next, no known/unknown) is finished */
+  learnedDays: number[];
 }
+
+/** learn: flip through to memorize; check: mark each word known or unknown */
+export type StudyMode = 'learn' | 'check';

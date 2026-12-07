@@ -8,7 +8,7 @@ import { StudyView } from './components/StudyView';
 import { loadProgress, saveProgress } from './storage';
 import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ThemeToggle } from './components/ThemeToggle';
-import type { PlaybackSpeed, StudyProgress, WordItem } from './types';
+import type { PlaybackSpeed, StudyMode, StudyProgress, WordItem } from './types';
 
 const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25];
 
@@ -32,6 +32,7 @@ interface AppCtxValue {
   addStudied: (id: string) => void;
   addWrong: (id: string) => void;
   recordWrongCorrect: (id: string) => boolean;
+  markDayLearned: (day: number) => void;
 }
 
 const AppCtx = createContext<AppCtxValue>(null as unknown as AppCtxValue);
@@ -47,6 +48,15 @@ function StudyRoute({ wrongOnly }: { wrongOnly?: boolean }) {
   const dayData = manifest.days.find((d) => d.day === day);
   if (!wrongOnly && !dayData) return <Navigate to="/" replace />;
   const index = Math.max(0, Number.parseInt(search.get('i') ?? '0', 10) || 0);
+  // A day starts in learn mode until its first pass is done; the wrong-word review only checks.
+  const learned = wrongOnly || c.progress.learnedDays.includes(day);
+  const modeParam = search.get('mode');
+  const mode: StudyMode =
+    modeParam === 'learn' || modeParam === 'check' ? modeParam : learned ? 'check' : 'learn';
+  // Pin the mode in the URL so finishing the learn pass doesn't flip the screen to check mode
+  if (modeParam !== mode) {
+    return <Navigate replace to={{ search: `?i=${index}&mode=${mode}` }} />;
+  }
   return (
     <StudyView
       key={wrongOnly ? 'wrong' : day}
@@ -59,7 +69,10 @@ function StudyRoute({ wrongOnly }: { wrongOnly?: boolean }) {
       speed={c.progress.speed}
       hideMeaning={c.progress.hideMeaning}
       index={index}
-      onIndexChange={(i) => setSearch({ i: String(i) }, { replace: true })}
+      onIndexChange={(i) => setSearch({ i: String(i), mode }, { replace: true })}
+      mode={mode}
+      onModeChange={(m) => setSearch({ i: '0', mode: m }, { replace: true })}
+      onLearnComplete={wrongOnly ? undefined : () => c.markDayLearned(day)}
       onChangeSpeed={c.changeSpeed}
       onToggleHideMeaning={c.toggleHideMeaning}
       onToggleDayAudio={wrongOnly ? undefined : () => c.toggleDayAudio(day)}
@@ -421,6 +434,13 @@ export default function App() {
   const toggleHideMeaning = () =>
     setProgress((prev) => ({ ...prev, hideMeaning: !prev.hideMeaning }));
 
+  const markDayLearned = (day: number) =>
+    setProgress((prev) =>
+      prev.learnedDays.includes(day)
+        ? prev
+        : { ...prev, learnedDays: [...prev.learnedDays, day] },
+    );
+
   const resetProgress = () => {
     {
       setProgress({
@@ -429,6 +449,7 @@ export default function App() {
         wrongCorrectStreak: {},
         speed: progress.speed,
         hideMeaning: progress.hideMeaning,
+        learnedDays: [],
       });
     }
   };
@@ -451,6 +472,7 @@ export default function App() {
     addStudied,
     addWrong,
     recordWrongCorrect,
+    markDayLearned,
   };
 
   if (!unlocked) {
