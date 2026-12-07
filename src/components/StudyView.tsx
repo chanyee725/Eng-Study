@@ -5,11 +5,18 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
-import type { PlaybackSpeed, WordItem } from '../types';
+import type { PlaybackSpeed, StudyMode, WordItem } from '../types';
 
 interface StudyViewProps {
   title: string;
@@ -22,6 +29,10 @@ interface StudyViewProps {
   hideMeaning: boolean;
   index: number;
   onIndexChange: (index: number) => void;
+  mode: StudyMode;
+  onModeChange: (mode: StudyMode) => void;
+  /** Called once the learn pass reaches the end of the words */
+  onLearnComplete?: () => void;
   onChangeSpeed: (speed: PlaybackSpeed) => void;
   onToggleHideMeaning: () => void;
   onToggleDayAudio?: () => void;
@@ -47,6 +58,9 @@ export function StudyView({
   hideMeaning,
   index,
   onIndexChange,
+  mode,
+  onModeChange,
+  onLearnComplete,
   onChangeSpeed,
   onToggleHideMeaning,
   onToggleDayAudio,
@@ -73,9 +87,15 @@ export function StudyView({
   const knownCount = words.filter((w) => studiedSet.has(w.id)).length;
   const unknownCount = words.filter((w) => wrongSet.has(w.id)).length;
 
+  const learning = mode === 'learn';
+
   useEffect(() => {
     setRevealed(false);
   }, [index]);
+
+  useEffect(() => {
+    if (learning && isCompleted) onLearnComplete?.();
+  }, [learning, isCompleted, onLearnComplete]);
 
   useEffect(() => {
     if (wordAudioRef.current) {
@@ -138,10 +158,19 @@ export function StudyView({
   const commitChoice = useCallback(
     (direction: 'left' | 'right') => {
       if (!currentWord || exitDirection !== null) return;
-      if (direction === 'right') {
-        onMarkKnown(currentWord);
-      } else {
-        onMarkUnknown(currentWord);
+      // Learn mode: the card flies left to the next word and right back to the previous one
+      const step = learning ? (direction === 'left' ? 1 : -1) : 1;
+      if (learning && index + step < 0) {
+        setIsDragging(false);
+        setDragX(0);
+        return;
+      }
+      if (!learning) {
+        if (direction === 'right') {
+          onMarkKnown(currentWord);
+        } else {
+          onMarkUnknown(currentWord);
+        }
       }
       setExitDirection(direction);
       setIsDragging(false);
@@ -151,13 +180,13 @@ export function StudyView({
         window.clearTimeout(advanceTimerRef.current);
       }
       advanceTimerRef.current = window.setTimeout(() => {
-        onIndexChange(index + 1);
+        onIndexChange(index + step);
         setRevealed(false);
         setDragX(0);
         setExitDirection(null);
       }, 150);
     },
-    [currentWord, exitDirection, index, onIndexChange, onMarkKnown, onMarkUnknown],
+    [currentWord, exitDirection, index, learning, onIndexChange, onMarkKnown, onMarkUnknown],
   );
 
   const handleMarkKnown = useCallback(() => {
@@ -167,6 +196,9 @@ export function StudyView({
   const handleMarkUnknown = useCallback(() => {
     commitChoice('left');
   }, [commitChoice]);
+
+  const goNext = useCallback(() => commitChoice('left'), [commitChoice]);
+  const goPrev = useCallback(() => commitChoice('right'), [commitChoice]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -182,10 +214,12 @@ export function StudyView({
         }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        handleMarkUnknown();
+        if (learning) goPrev();
+        else handleMarkUnknown();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        handleMarkKnown();
+        if (learning) goNext();
+        else handleMarkKnown();
       }
     };
 
@@ -198,6 +232,9 @@ export function StudyView({
     playWordAudio,
     handleMarkKnown,
     handleMarkUnknown,
+    learning,
+    goNext,
+    goPrev,
   ]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -342,7 +379,15 @@ export function StudyView({
           <span className="font-medium tabular-nums">
             {progressCurrent} / {words.length}
           </span>
-          <div className="flex gap-1.5">
+          <Tabs value={mode} onValueChange={(v) => onModeChange(v as StudyMode)}>
+            <TabsList>
+              <TabsTrigger value="learn">학습</TabsTrigger>
+              <TabsTrigger value="check">체크</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+        {!learning && (
+          <div className="flex justify-end gap-1.5">
             <Badge variant="outline" className="border-success/40 text-success">
               알아요 {knownCount}
             </Badge>
@@ -350,11 +395,29 @@ export function StudyView({
               몰라요 {unknownCount}
             </Badge>
           </div>
-        </div>
+        )}
         <Progress value={progressPct} />
       </div>
 
-      {isCompleted ? (
+      {isCompleted && learning ? (
+        <Card className="items-center py-8 text-center">
+          <CardContent className="flex flex-col items-center gap-5">
+            <h2 className="text-xl font-semibold">{title} 한 바퀴 다 봤어요!</h2>
+            <p className="text-sm text-muted-foreground">
+              이제 알아요 / 몰라요로 얼마나 외웠는지 체크해 보세요.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => onModeChange('check')}>알아요 · 몰라요 체크 시작</Button>
+              <Button variant="secondary" onClick={restartStudy}>
+                한 번 더 보기
+              </Button>
+              <Button variant="ghost" onClick={onBack}>
+                목록으로
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : isCompleted ? (
         <Card className="items-center py-8 text-center">
           <CardContent className="flex flex-col items-center gap-5">
             <h2 className="text-xl font-semibold">{title} 학습 완료!</h2>
@@ -388,8 +451,9 @@ export function StudyView({
               className={cn(
                 'relative min-h-[22rem] touch-pan-y select-none justify-center gap-6 py-8 text-center',
                 !isDragging && 'transition-[transform,opacity] duration-200',
-                swipeHint === 'right' && 'ring-2 ring-success',
-                swipeHint === 'left' && 'ring-2 ring-destructive',
+                !learning && swipeHint === 'right' && 'ring-2 ring-success',
+                !learning && swipeHint === 'left' && 'ring-2 ring-destructive',
+                learning && swipeHint && 'ring-2 ring-primary',
               )}
               style={{
                 transform: `translateX(${dragX}px) rotate(${dragX * 0.035}deg)`,
@@ -404,12 +468,22 @@ export function StudyView({
                 <Badge
                   className={cn(
                     'absolute top-3',
-                    swipeHint === 'right'
-                      ? 'right-3 bg-success text-background'
-                      : 'left-3 bg-destructive text-background',
+                    learning
+                      ? swipeHint === 'right'
+                        ? 'right-3 bg-primary text-primary-foreground'
+                        : 'left-3 bg-primary text-primary-foreground'
+                      : swipeHint === 'right'
+                        ? 'right-3 bg-success text-background'
+                        : 'left-3 bg-destructive text-background',
                   )}
                 >
-                  {swipeHint === 'right' ? '알아요' : '몰라요'}
+                  {learning
+                    ? swipeHint === 'right'
+                      ? '이전'
+                      : '다음'
+                    : swipeHint === 'right'
+                      ? '알아요'
+                      : '몰라요'}
                 </Badge>
               )}
 
@@ -457,30 +531,55 @@ export function StudyView({
               </CardContent>
             </Card>
 
-            <div className="grid grid-cols-2 gap-3">
-              <Button
-                variant="outline"
-                size="lg"
-                className="h-14 border-destructive/40 text-base text-destructive hover:text-destructive"
-                onClick={handleMarkUnknown}
-              >
-                <ArrowLeft /> 몰라요
-              </Button>
-              <Button
-                variant="outline"
-                size="lg"
-                className="h-14 border-success/40 text-base text-success hover:text-success"
-                onClick={handleMarkKnown}
-              >
-                알아요 <ArrowRight />
-              </Button>
-            </div>
+            {learning ? (
+              <div className="grid grid-cols-2 gap-3">
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="h-14 text-base"
+                  disabled={index === 0}
+                  onClick={goPrev}
+                >
+                  <ArrowLeft /> 이전
+                </Button>
+                <Button size="lg" className="h-14 text-base" onClick={goNext}>
+                  다음 <ArrowRight />
+                </Button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="h-14 border-destructive/40 text-base text-destructive hover:text-destructive"
+                  onClick={handleMarkUnknown}
+                >
+                  <ArrowLeft /> 몰라요
+                </Button>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="h-14 border-success/40 text-base text-success hover:text-success"
+                  onClick={handleMarkKnown}
+                >
+                  알아요 <ArrowRight />
+                </Button>
+              </div>
+            )}
 
             <p className="hidden text-center text-xs text-muted-foreground md:block">
-              <kbd>←</kbd> 몰라요 · <kbd>→</kbd> 알아요 · <kbd>Space</kbd> 듣기
+              {learning ? (
+                <>
+                  <kbd>←</kbd> 이전 · <kbd>→</kbd> 다음 · <kbd>Space</kbd> 듣기
+                </>
+              ) : (
+                <>
+                  <kbd>←</kbd> 몰라요 · <kbd>→</kbd> 알아요 · <kbd>Space</kbd> 듣기
+                </>
+              )}
             </p>
             <p className="text-center text-xs text-muted-foreground md:hidden">
-              카드를 좌우로 밀어 넘기세요
+              {learning ? '카드를 왼쪽으로 밀면 다음 단어예요' : '카드를 좌우로 밀어 넘기세요'}
             </p>
           </>
         )

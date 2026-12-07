@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -53,21 +53,25 @@ export function QuizView({
   const [wrongSessionWords, setWrongSessionWords] = useState<WordItem[]>([]);
   const [finished, setFinished] = useState(false);
 
+  // Questions are shuffled once per session. The parent may hand a new array on every render
+  // (the day audio's time updates re-render the app), which must not reshuffle the quiz.
+  const wordsRef = useRef(words);
+  wordsRef.current = words;
   const questions = useMemo(() => {
     void sessionKey;
-    return shuffle(words);
-  }, [words, sessionKey]);
+    return shuffle(wordsRef.current);
+  }, [sessionKey]);
 
   const current = questions[index];
 
   const choices = useMemo(() => {
     if (!current || mode !== 'choice') return [];
-    const pool = (allWords.length >= 4 ? allWords : words).filter(
+    const pool = (allWords.length >= 4 ? allWords : wordsRef.current).filter(
       (w) => w.word.toLowerCase() !== current.word.toLowerCase(),
     );
     const distractors = shuffle(pool).slice(0, 3);
     return shuffle([current, ...distractors]);
-  }, [current, mode, allWords, words]);
+  }, [current, mode, allWords]);
 
   const restart = (nextMode?: QuizMode) => {
     if (nextMode) setMode(nextMode);

@@ -8,6 +8,7 @@ const DEFAULT_PROGRESS: StudyProgress = {
   wrongCorrectStreak: {},
   speed: 1,
   hideMeaning: false,
+  learnedDays: [],
 };
 
 function sanitizeWrongByDay(raw: unknown): Record<string, string[]> {
@@ -50,6 +51,11 @@ export function loadProgress(): StudyProgress {
       wrongCorrectStreak: sanitizeStreak(parsed.wrongCorrectStreak),
       speed,
       hideMeaning: Boolean(parsed.hideMeaning),
+      learnedDays: Array.isArray(parsed.learnedDays)
+        ? Array.from(
+            new Set(parsed.learnedDays.filter((d): d is number => Number.isInteger(d))),
+          )
+        : [],
     };
   } catch {
     return { ...DEFAULT_PROGRESS };
