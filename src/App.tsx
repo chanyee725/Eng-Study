@@ -8,7 +8,7 @@ import { StudyView } from './components/StudyView';
 import { loadProgress, saveProgress } from './storage';
 import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ThemeToggle } from './components/ThemeToggle';
-import type { PlaybackSpeed, StudyMode, StudyProgress, WordItem } from './types';
+import type { HideTarget, PlaybackSpeed, StudyMode, StudyProgress, WordItem } from './types';
 
 const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25];
 
@@ -24,7 +24,7 @@ interface AppCtxValue {
   dayPlaying: boolean;
   activeDay: number | null;
   changeSpeed: (speed: PlaybackSpeed) => void;
-  toggleHideMeaning: () => void;
+  changeHide: (hide: HideTarget) => void;
   toggleDayAudio: (day?: number) => void;
   pauseDayAudio: () => void;
   markKnown: (word: WordItem) => void;
@@ -67,14 +67,14 @@ function StudyRoute({ wrongOnly }: { wrongOnly?: boolean }) {
       studiedSet={c.studiedSet}
       wrongSet={c.wrongSet}
       speed={c.progress.speed}
-      hideMeaning={c.progress.hideMeaning}
+      hide={c.progress.hide}
       index={index}
       onIndexChange={(i) => setSearch({ i: String(i), mode }, { replace: true })}
       mode={mode}
       onModeChange={(m) => setSearch({ i: '0', mode: m }, { replace: true })}
       onLearnComplete={wrongOnly ? undefined : () => c.markDayLearned(day)}
       onChangeSpeed={c.changeSpeed}
-      onToggleHideMeaning={c.toggleHideMeaning}
+      onChangeHide={c.changeHide}
       onToggleDayAudio={wrongOnly ? undefined : () => c.toggleDayAudio(day)}
       onPauseDayAudio={c.pauseDayAudio}
       onMarkKnown={c.markKnown}
@@ -431,8 +431,7 @@ export default function App() {
     return removed;
   };
 
-  const toggleHideMeaning = () =>
-    setProgress((prev) => ({ ...prev, hideMeaning: !prev.hideMeaning }));
+  const changeHide = (hide: HideTarget) => setProgress((prev) => ({ ...prev, hide }));
 
   const markDayLearned = (day: number) =>
     setProgress((prev) =>
@@ -448,7 +447,7 @@ export default function App() {
         wrongByDay: {},
         wrongCorrectStreak: {},
         speed: progress.speed,
-        hideMeaning: progress.hideMeaning,
+        hide: progress.hide,
         learnedDays: [],
       });
     }
@@ -464,7 +463,7 @@ export default function App() {
     dayPlaying,
     activeDay,
     changeSpeed,
-    toggleHideMeaning,
+    changeHide,
     toggleDayAudio,
     pauseDayAudio,
     markKnown,

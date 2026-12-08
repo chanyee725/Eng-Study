@@ -1,4 +1,4 @@
-import type { PlaybackSpeed, StudyProgress } from './types';
+import type { HideTarget, PlaybackSpeed, StudyProgress } from './types';
 
 const STORAGE_KEY = 'eng-study-progress-v1';
 
@@ -7,9 +7,16 @@ const DEFAULT_PROGRESS: StudyProgress = {
   wrongByDay: {},
   wrongCorrectStreak: {},
   speed: 1,
-  hideMeaning: false,
+  hide: 'none',
   learnedDays: [],
 };
+
+// Older saves only had a boolean hideMeaning flag
+function sanitizeHide(parsed: Record<string, unknown>): HideTarget {
+  const hide = parsed.hide;
+  if (hide === 'none' || hide === 'meaning' || hide === 'word') return hide;
+  return parsed.hideMeaning === true ? 'meaning' : 'none';
+}
 
 function sanitizeWrongByDay(raw: unknown): Record<string, string[]> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -50,7 +57,7 @@ export function loadProgress(): StudyProgress {
       wrongByDay: sanitizeWrongByDay(parsed.wrongByDay),
       wrongCorrectStreak: sanitizeStreak(parsed.wrongCorrectStreak),
       speed,
-      hideMeaning: Boolean(parsed.hideMeaning),
+      hide: sanitizeHide(parsed as Record<string, unknown>),
       learnedDays: Array.isArray(parsed.learnedDays)
         ? Array.from(
             new Set(parsed.learnedDays.filter((d): d is number => Number.isInteger(d))),
