@@ -1,12 +1,29 @@
 {
   "manifest_version": 3,
   "name": "Eng Study",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Day별 영단어 퀴즈 (개인용 사이드 패널)",
   "minimum_chrome_version": "116",
-  "icons": { "128": "icon-192.png" },
-  "action": { "default_title": "Eng Study 열기" },
-  "side_panel": { "default_path": "index.html" },
-  "permissions": ["sidePanel"],
-  "background": { "service_worker": "background.js" }
+  "icons": {
+    "16": "icon-16.png",
+    "32": "icon-32.png",
+    "48": "icon-48.png",
+    "128": "icon-128.png"
+  },
+  "action": {
+    "default_title": "Eng Study 열기",
+    "default_icon": {
+      "16": "icon-16.png",
+      "32": "icon-32.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "index.html"
+  },
+  "permissions": [
+    "sidePanel"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
 }

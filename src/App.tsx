@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import days from 'virtual:study-data';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Progress } from '@/components/ui/progress';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { isMeaningCorrect, isWordCorrect, shuffle } from '@/lib/grade';
 import type { QuizMode, WordItem } from './types';
@@ -93,86 +98,88 @@ export default function App() {
 
   if (days.length === 0) {
     return (
-      <main className="p-4 text-sm text-muted-foreground">
-        <p className="font-medium text-foreground">단어 파일이 없어요.</p>
-        <p className="mt-2">
-          <code>data/</code> 폴더에 <code>Day - 1.xlsx</code> 같은 엑셀 파일을 넣고{' '}
-          <code>npm run build</code> 후 확장 프로그램을 새로고침하세요.
-        </p>
+      <main className="p-3">
+        <Card className="gap-2 py-4">
+          <CardHeader className="px-4">
+            <CardTitle>단어 파일이 없어요</CardTitle>
+            <CardDescription>
+              <code>data/</code> 폴더에 <code>Day - 1.xlsx</code> 같은 엑셀 파일을 넣고{' '}
+              <code>npm run build</code> 후 확장 프로그램을 새로고침하세요.
+            </CardDescription>
+          </CardHeader>
+        </Card>
       </main>
     );
   }
 
+  const shown = Math.min(index + (finished ? 0 : 1), queue.length);
+
   return (
     <main className="flex min-h-screen flex-col gap-3 p-3 text-sm">
       <header className="flex items-center gap-2">
-        <select
-          aria-label="Day"
-          className="h-8 rounded-md border border-input bg-background px-2 text-sm"
-          value={settings.day}
-          onChange={(e) => change({ day: Number(e.target.value) })}
+        <Select value={String(settings.day)} onValueChange={(v) => change({ day: Number(v) })}>
+          <SelectTrigger size="sm" className="w-36" aria-label="Day">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {days.map((d) => (
+              <SelectItem key={d.day} value={String(d.day)}>
+                Day {d.day}
+                <span className="text-muted-foreground">{d.words.length}개</span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Tabs
+          className="ml-auto"
+          value={settings.mode}
+          onValueChange={(v) => change({ mode: v as QuizMode })}
         >
-          {days.map((d) => (
-            <option key={d.day} value={d.day}>
-              Day {d.day} ({d.words.length})
-            </option>
-          ))}
-        </select>
-        <div className="ml-auto flex rounded-md border border-input p-0.5" role="group" aria-label="문제 방식">
-          {(
-            [
-              ['word', '단어 → 뜻'],
-              ['meaning', '뜻 → 단어'],
-            ] as const
-          ).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={settings.mode === mode}
-              onClick={() => settings.mode !== mode && change({ mode })}
-              className={cn(
-                'rounded px-2 py-1 text-xs transition-colors',
-                settings.mode === mode
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+          <TabsList className="h-8">
+            <TabsTrigger value="word" className="px-3">
+              단어
+            </TabsTrigger>
+            <TabsTrigger value="meaning" className="px-3">
+              뜻
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </header>
 
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <div className="h-1 flex-1 overflow-hidden rounded bg-muted">
-          <div
-            className="h-full bg-primary transition-[width]"
-            style={{ width: `${queue.length ? (Math.min(index, queue.length) / queue.length) * 100 : 0}%` }}
-          />
-        </div>
-        <span>
-          {Math.min(index + (finished ? 0 : 1), queue.length)} / {queue.length}
+      <div className="flex items-center gap-2">
+        <Progress value={queue.length ? (Math.min(index, queue.length) / queue.length) * 100 : 0} className="h-1.5 flex-1" />
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {shown}/{queue.length}
         </span>
-        <span className="text-success">✓ {correctCount}</span>
-        <span className="text-destructive">✗ {wrong.length}</span>
+        <Badge variant="secondary" className="tabular-nums text-success">
+          {correctCount}
+        </Badge>
+        <Badge variant="secondary" className="tabular-nums text-destructive">
+          {wrong.length}
+        </Badge>
       </div>
 
       {finished ? (
-        <section className="rounded-lg border p-4 text-center">
-          <p className="text-base font-semibold">
-            {queue.length - wrong.length} / {queue.length} 맞음
-          </p>
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4 text-center">
+            <CardTitle className="text-lg">
+              {queue.length - wrong.length} / {queue.length}
+            </CardTitle>
+            <CardDescription>{wrong.length ? `${wrong.length}개 틀렸어요` : '전부 맞았어요'}</CardDescription>
+          </CardHeader>
           {wrong.length > 0 && (
-            <ul className="mt-3 space-y-1 text-left text-xs">
-              {wrong.map((w) => (
-                <li key={w.id} className="flex gap-2">
-                  <span className="font-medium">{w.word}</span>
-                  <span className="text-muted-foreground">{w.meaning}</span>
-                </li>
-              ))}
-            </ul>
+            <CardContent className="px-4">
+              <ul className="divide-y rounded-md border text-xs">
+                {wrong.map((w) => (
+                  <li key={w.id} className="flex gap-2 px-3 py-2">
+                    <span className="font-medium">{w.word}</span>
+                    <span className="text-muted-foreground">{w.meaning}</span>
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
           )}
-          <div className="mt-4 flex justify-center gap-2">
+          <CardFooter className="justify-center gap-2 px-4">
             {wrong.length > 0 && (
               <Button size="sm" onClick={() => start(wrong)}>
                 틀린 것만 다시
@@ -181,59 +188,66 @@ export default function App() {
             <Button size="sm" variant="outline" onClick={() => start(dayWords)}>
               처음부터
             </Button>
-          </div>
-        </section>
+          </CardFooter>
+        </Card>
       ) : item ? (
-        <section className="flex flex-col gap-2">
-          <div className="flex min-h-24 items-center justify-center rounded-lg border bg-card px-3 py-4 text-center text-lg font-semibold break-keep">
-            {settings.mode === 'word' ? item.word : item.meaning}
-          </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (result) next();
-              else if (answer.trim()) submit(answer);
-            }}
-          >
-            <Input
-              ref={inputRef}
-              autoFocus
-              value={answer}
-              readOnly={!!result}
-              onChange={(e) => setAnswer(e.target.value)}
-              placeholder={settings.mode === 'word' ? '뜻 입력 후 Enter' : '단어 입력 후 Enter'}
-              lang={settings.mode === 'word' ? 'ko' : 'en'}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={result ? !result.correct : undefined}
-            />
-          </form>
-
-          {result && (
-            <div
-              className={cn(
-                'rounded-md px-3 py-2 text-xs',
-                result.correct ? 'bg-success/10 text-success' : 'bg-destructive/10 text-destructive',
-              )}
-            >
-              <p className="font-medium">{result.correct ? '정답' : result.given ? '오답' : '모름'}</p>
-              <p className="mt-1 text-foreground">
-                <span className="font-medium">{item.word}</span> — {item.meaning}
-              </p>
-              {item.note && <p className="mt-1 text-muted-foreground">{item.note}</p>}
+        <Card className="gap-3 py-4">
+          <CardContent className="flex flex-col gap-3 px-4">
+            <div className="flex min-h-24 items-center justify-center text-center text-xl font-semibold tracking-tight break-keep">
+              {settings.mode === 'word' ? item.word : item.meaning}
             </div>
-          )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (result) next();
+                else if (answer.trim()) submit(answer);
+              }}
+            >
+              <Input
+                ref={inputRef}
+                autoFocus
+                value={answer}
+                readOnly={!!result}
+                onChange={(e) => setAnswer(e.target.value)}
+                placeholder={settings.mode === 'word' ? '뜻 입력' : '단어 입력'}
+                lang={settings.mode === 'word' ? 'ko' : 'en'}
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={result ? !result.correct : undefined}
+              />
+            </form>
 
-          <div className="flex gap-2">
+            {result && (
+              <div
+                className={cn(
+                  'rounded-md border px-3 py-2 text-xs',
+                  result.correct
+                    ? 'border-success/30 bg-success/5'
+                    : 'border-destructive/30 bg-destructive/5',
+                )}
+              >
+                <p className={cn('font-medium', result.correct ? 'text-success' : 'text-destructive')}>
+                  {result.correct ? '정답' : result.given ? '오답' : '모름'}
+                </p>
+                <p className="mt-1">
+                  <span className="font-medium">{item.word}</span>
+                  <span className="text-muted-foreground"> · {item.meaning}</span>
+                </p>
+                {item.note && <p className="mt-1 text-muted-foreground">{item.note}</p>}
+              </div>
+            )}
+          </CardContent>
+          <CardFooter className="gap-2 px-4">
             {result ? (
               <>
                 {!result.correct && result.given && (
-                  <Button size="sm" variant="outline" onClick={markCorrect}>
+                  <Button size="sm" variant="ghost" onClick={markCorrect}>
                     맞은 걸로
                   </Button>
                 )}
                 <Button size="sm" className="ml-auto" onClick={next}>
-                  다음 (Enter)
+                  다음
+                  <kbd className="text-[10px] opacity-60">Enter</kbd>
                 </Button>
               </>
             ) : (
@@ -247,12 +261,13 @@ export default function App() {
                   disabled={!answer.trim()}
                   onClick={() => submit(answer)}
                 >
-                  확인 (Enter)
+                  확인
+                  <kbd className="text-[10px] opacity-60">Enter</kbd>
                 </Button>
               </>
             )}
-          </div>
-        </section>
+          </CardFooter>
+        </Card>
       ) : (
         <p className="text-muted-foreground">이 Day에는 단어가 없어요.</p>
       )}

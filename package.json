@@ -1,7 +1,7 @@
 {
   "name": "eng-study",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "cn": "^0.5.2",
+    "lucide-react": "^1.89.0",
     "radix-ui": "^1.8.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
