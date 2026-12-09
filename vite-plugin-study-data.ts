@@ -1,286 +1,200 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Plugin, ViteDevServer } from 'vite';
-import type { DayData, StudyManifest, WordItem } from './src/types';
+import zlib from 'node:zlib';
+import type { Plugin } from 'vite';
+import type { DayData, WordItem } from './src/types';
 
 const VIRTUAL_ID = 'virtual:study-data';
 const RESOLVED_VIRTUAL_ID = '\0' + VIRTUAL_ID;
+const DATA_DIR = path.resolve(__dirname, 'data');
 
-function parseCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let current = '';
-  let inQuotes = false;
+// --- Minimal .xlsx (zip + XML) reader, enough for a plain word sheet ---
 
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQuotes) {
-      if (ch === '"' && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        current += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      result.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
+function unzip(buf: Buffer): Map<string, Buffer> {
+  const files = new Map<string, Buffer>();
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
     }
   }
-  result.push(current.trim());
-  return result;
+  if (eocd < 0) throw new Error('not a zip file');
+  const count = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  for (let n = 0; n < count; n++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error('bad zip directory');
+    const method = buf.readUInt16LE(p + 10);
+    const compSize = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commentLen = buf.readUInt16LE(p + 32);
+    const localOffset = buf.readUInt32LE(p + 42);
+    const name = buf.toString('utf8', p + 46, p + 46 + nameLen);
+    const dataStart =
+      localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
+    const raw = buf.subarray(dataStart, dataStart + compSize);
+    if (method === 0) files.set(name, raw);
+    else if (method === 8) files.set(name, zlib.inflateRawSync(raw));
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return files;
 }
 
-function parseCsv(content: string): Record<string, string>[] {
-  const clean = content.replace(/^\uFEFF/, '');
-  const lines = clean.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) return [];
+function decodeXml(s: string): string {
+  return s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&amp;/g, '&');
+}
 
-  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
-  const rows: Record<string, string>[] = [];
+function textRuns(xml: string): string {
+  const runs = [...xml.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => m[1]);
+  return decodeXml(runs.join(''));
+}
 
-  for (let i = 1; i < lines.length; i++) {
-    const cols = parseCsvLine(lines[i]);
-    const row: Record<string, string> = {};
-    headers.forEach((h, idx) => {
-      row[h] = cols[idx] ?? '';
-    });
-    if (row.word) {
-      rows.push(row);
+function colIndex(ref: string): number {
+  const letters = ref.replace(/\d+/g, '');
+  let n = 0;
+  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+/** Rows of the workbook's first sheet, as arrays of trimmed cell strings. */
+function readFirstSheet(file: string): string[][] {
+  const files = unzip(fs.readFileSync(file));
+  const get = (name: string) => files.get(name)?.toString('utf8') ?? '';
+
+  const shared = [...get('xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) =>
+    textRuns(m[1]),
+  );
+
+  let sheetPath = 'xl/worksheets/sheet1.xml';
+  const firstSheet = get('xl/workbook.xml').match(/<sheet\b[^>]*\br:id="([^"]+)"/);
+  if (firstSheet) {
+    const rel = get('xl/_rels/workbook.xml.rels').match(
+      new RegExp(`<Relationship\\b[^>]*Id="${firstSheet[1]}"[^>]*>`),
+    );
+    const target = rel?.[0].match(/Target="([^"]+)"/)?.[1];
+    if (target) sheetPath = target.startsWith('/') ? target.slice(1) : `xl/${target}`;
+  }
+
+  const rows: string[][] = [];
+  for (const rowMatch of get(sheetPath).matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    const row: string[] = [];
+    for (const c of rowMatch[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const attrs = c[1];
+      const body = c[2] ?? '';
+      const ref = attrs.match(/\br="([A-Z]+\d+)"/)?.[1];
+      if (!ref) continue;
+      const type = attrs.match(/\bt="([^"]+)"/)?.[1];
+      const v = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+      let value = '';
+      if (type === 's' && v !== undefined) value = shared[Number(v)] ?? '';
+      else if (type === 'inlineStr') value = textRuns(body);
+      else if (v !== undefined) value = decodeXml(v);
+      row[colIndex(ref)] = value.trim();
     }
+    rows.push(Array.from(row, (x) => x ?? ''));
   }
   return rows;
 }
 
-/** Keep in sync with word_slug() in scripts/make-word-audio.py */
-function wordSlug(word: string): string {
-  return word
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+// --- Sheet → words ---
+
+/** "1. resume" → "resume", "opening ( 2 )" → "opening" */
+function cleanWord(raw: string): string {
+  return raw
+    .replace(/^\s*\d+\s*[.)]\s*/, '')
+    .replace(/\s*\(\s*\d+\s*\)\s*$/, '')
+    .trim();
 }
 
-function padDay(day: number): string {
-  return String(day).padStart(2, '0');
+function sheetToWords(rows: string[][], day: number): WordItem[] {
+  if (rows.length === 0) return [];
+  let wordCol = 0;
+  let meaningCol = 1;
+  let start = 0;
+  const header = rows[0];
+  const w = header.findIndex((h) => /영단어|단어|word/i.test(h));
+  const m = header.findIndex((h) => /뜻|meaning/i.test(h));
+  if (w >= 0 && m >= 0) {
+    wordCol = w;
+    meaningCol = m;
+    start = 1;
+  } else {
+    // No header: first two filled columns of the first row
+    const filled = header.map((h, i) => (h ? i : -1)).filter((i) => i >= 0);
+    if (filled.length >= 2) [wordCol, meaningCol] = filled;
+  }
+
+  const words: WordItem[] = [];
+  for (const row of rows.slice(start)) {
+    const word = cleanWord(row[wordCol] ?? '');
+    const meaning = (row[meaningCol] ?? '').trim();
+    if (!word || !meaning) continue;
+    const note = row
+      .filter((cell, i) => i !== wordCol && i !== meaningCol && cell)
+      .join(' · ');
+    words.push({ id: `d${day}-${words.length}`, word, meaning, ...(note ? { note } : {}) });
+  }
+  return words;
 }
 
-function buildManifest(rootDir: string): StudyManifest {
-  const dataDir = path.join(rootDir, 'data');
-  const wordsDir = path.join(dataDir, 'words');
-  const audioDir = path.join(dataDir, 'audio');
-
-  const dayWordsMap = new Map<number, WordItem[]>();
-  for (let d = 1; d <= 40; d++) {
-    dayWordsMap.set(d, []);
-  }
-
-  let hasAnySource = false;
-
-  // 1. Check single words.csv (data/words.csv or data/words/words.csv)
-  const singleCsvCandidates = [
-    path.join(dataDir, 'words.csv'),
-    path.join(wordsDir, 'words.csv'),
-  ];
-  for (const csvPath of singleCsvCandidates) {
-    if (fs.existsSync(csvPath)) {
-      hasAnySource = true;
-      const rows = parseCsv(fs.readFileSync(csvPath, 'utf-8'));
-      rows.forEach((row, idx) => {
-        const dayNum = Number.parseInt(row.day ?? '', 10);
-        if (dayNum >= 1 && dayNum <= 40) {
-          dayWordsMap.get(dayNum)!.push({
-            id: `d${padDay(dayNum)}-${row.word.toLowerCase()}-${idx}`,
-            day: dayNum,
-            word: row.word,
-            meaning: row.meaning ?? '',
-            example: row.example ?? '',
-            example_ko: row.example_ko ?? '',
-          });
-        }
-      });
-    }
-  }
-
-  // 2. Check per-day CSV files: data/words/day01.csv ... day40.csv
-  if (fs.existsSync(wordsDir)) {
-    for (let d = 1; d <= 40; d++) {
-      const candidates = [
-        path.join(wordsDir, `day${padDay(d)}.csv`),
-        path.join(wordsDir, `day${d}.csv`),
-      ];
-      for (const filePath of candidates) {
-        if (fs.existsSync(filePath)) {
-          hasAnySource = true;
-          const rows = parseCsv(fs.readFileSync(filePath, 'utf-8'));
-          const list = dayWordsMap.get(d)!;
-          rows.forEach((row, idx) => {
-            list.push({
-              id: `d${padDay(d)}-${row.word.toLowerCase()}-${idx}`,
-              day: d,
-              word: row.word,
-              meaning: row.meaning ?? '',
-              example: row.example ?? '',
-              example_ko: row.example_ko ?? '',
-            });
-          });
-          break;
-        }
-      }
-    }
-  }
-
-  // 3. Index audio files: data/audio/day01/*.mp3 and data/audio/day01.mp3
-  const days: DayData[] = [];
-  let totalWords = 0;
-
-  for (let d = 1; d <= 40; d++) {
-    const padded = padDay(d);
-    const words = dayWordsMap.get(d)!;
-
-    // Per-word audio map
-    const wordAudioMap = new Map<string, string>();
-    const dayAudioFolder = path.join(audioDir, `day${padded}`);
-    if (fs.existsSync(dayAudioFolder) && fs.statSync(dayAudioFolder).isDirectory()) {
-      for (const entry of fs.readdirSync(dayAudioFolder)) {
-        if (entry.toLowerCase().endsWith('.mp3')) {
-          const base = entry.slice(0, -4).trim().toLowerCase();
-          wordAudioMap.set(base, `/data/audio/day${padded}/${encodeURIComponent(entry)}`);
-        }
-      }
-    }
-
-    // Pronunciation files from scripts/make-word-audio.py (public/audio/dayNN/<slug>.mp3)
-    const publicWordFolder = path.join(rootDir, 'public', 'audio', `day${padded}`);
-    const publicWordFiles =
-      fs.existsSync(publicWordFolder) && fs.statSync(publicWordFolder).isDirectory()
-        ? new Set(fs.readdirSync(publicWordFolder))
-        : new Set<string>();
-
-    for (const item of words) {
-      const slug = wordSlug(item.word);
-      const matched = slug && publicWordFiles.has(`${slug}.mp3`)
-        ? `/audio/day${padded}/${slug}.mp3`
-        : wordAudioMap.get(item.word.trim().toLowerCase());
-      if (matched) {
-        item.audioUrl = matched;
-      }
-    }
-
-    // Whole-day audio track (prefer public/audio, fallback to data/audio)
-    let dayAudioUrl: string | undefined;
-    const publicDayTrackPath = path.join(rootDir, 'public', 'audio', `day${padded}.mp3`);
-    const dataDayTrackPath = path.join(audioDir, `day${padded}.mp3`);
-    if (fs.existsSync(publicDayTrackPath)) {
-      dayAudioUrl = `/audio/day${padded}.mp3`;
-    } else if (fs.existsSync(dataDayTrackPath)) {
-      dayAudioUrl = `/data/audio/day${padded}.mp3`;
-    }
-
-    totalWords += words.length;
-    days.push({
-      day: d,
-      words,
-      dayAudioUrl,
-    });
-  }
-
-  return {
-    days,
-    totalWords,
-    sourceInfo: hasAnySource ? 'data/' : 'empty',
-  };
+/** "Day - 1.xlsx", "day01.xlsx", "Day 12 단어.xlsx" → day number */
+function dayFromFileName(name: string): number | null {
+  const m = name.match(/day\s*[-_ ]?\s*(\d+)/i) ?? name.match(/(\d+)/);
+  return m ? Number(m[1]) : null;
 }
 
-function attachAudioMiddleware(server: ViteDevServer, rootDir: string) {
-  server.middlewares.use('/data/audio', (req, res, next) => {
-    const reqPath = decodeURIComponent((req.url ?? '').split('?')[0]);
-    const safeRel = path.normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, '');
-    const fullPath = path.join(rootDir, 'data', 'audio', safeRel);
-
-    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
-      const stat = fs.statSync(fullPath);
-      const range = req.headers.range;
-
-      if (range) {
-        const parts = range.replace(/bytes=/, '').split('-');
-        const start = Number.parseInt(parts[0], 10);
-        const end = parts[1] ? Number.parseInt(parts[1], 10) : stat.size - 1;
-        res.writeHead(206, {
-          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-          'Accept-Ranges': 'bytes',
-          'Content-Length': end - start + 1,
-          'Content-Type': 'audio/mpeg',
-        });
-        fs.createReadStream(fullPath, { start, end }).pipe(res);
-      } else {
-        res.writeHead(200, {
-          'Content-Length': stat.size,
-          'Content-Type': 'audio/mpeg',
-          'Accept-Ranges': 'bytes',
-        });
-        fs.createReadStream(fullPath).pipe(res);
-      }
-      return;
+function loadDays(): DayData[] {
+  if (!fs.existsSync(DATA_DIR)) return [];
+  const byDay = new Map<number, WordItem[]>();
+  for (const name of fs.readdirSync(DATA_DIR).sort()) {
+    if (!/\.xlsx$/i.test(name) || name.startsWith('~$')) continue;
+    const day = dayFromFileName(name);
+    if (day === null) {
+      console.warn(`[study-data] skip ${name}: no day number in the file name`);
+      continue;
     }
-    next();
-  });
+    try {
+      const words = sheetToWords(readFirstSheet(path.join(DATA_DIR, name)), day);
+      byDay.set(day, [...(byDay.get(day) ?? []), ...words]);
+    } catch (err) {
+      console.warn(`[study-data] skip ${name}: ${(err as Error).message}`);
+    }
+  }
+  return [...byDay.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([day, words]) => ({ day, words }));
 }
 
 export function studyDataPlugin(): Plugin {
-  let rootDir = process.cwd();
-
   return {
-    name: 'vite-plugin-study-data',
-    configResolved(config) {
-      rootDir = config.root;
-    },
+    name: 'study-data',
     resolveId(id) {
-      if (id === VIRTUAL_ID) return RESOLVED_VIRTUAL_ID;
-      return null;
+      return id === VIRTUAL_ID ? RESOLVED_VIRTUAL_ID : undefined;
     },
     load(id) {
-      if (id === RESOLVED_VIRTUAL_ID) {
-        const manifest = buildManifest(rootDir);
-        return `export default ${JSON.stringify(manifest)};`;
-      }
-      return null;
+      if (id !== RESOLVED_VIRTUAL_ID) return;
+      if (fs.existsSync(DATA_DIR)) this.addWatchFile(DATA_DIR);
+      return `export default ${JSON.stringify(loadDays())};`;
     },
     configureServer(server) {
-      attachAudioMiddleware(server, rootDir);
-      const dataDir = path.join(rootDir, 'data');
-      server.watcher.add(dataDir);
-      server.watcher.on('all', (_event, filePath) => {
-        if (filePath.startsWith(dataDir)) {
-          const mod = server.moduleGraph.getModuleById(RESOLVED_VIRTUAL_ID);
-          if (mod) {
-            server.moduleGraph.invalidateModule(mod);
-          }
-        }
-      });
-    },
-    configurePreviewServer(server) {
-      attachAudioMiddleware(server as unknown as ViteDevServer, rootDir);
-    },
-    generateBundle() {
-      const manifest = buildManifest(rootDir);
-      this.emitFile({
-        type: 'asset',
-        fileName: 'study-manifest.json',
-        source: JSON.stringify(manifest, null, 2),
-      });
-    },
-    writeBundle(options) {
-      const outDir = options.dir ?? path.join(rootDir, 'dist');
-      const srcAudio = path.join(rootDir, 'data', 'audio');
-      const destAudio = path.join(outDir, 'data', 'audio');
-      if (fs.existsSync(srcAudio)) {
-        fs.cpSync(srcAudio, destAudio, { recursive: true });
-      }
+      server.watcher.add(DATA_DIR);
+      const reload = (file: string) => {
+        if (!file.startsWith(DATA_DIR)) return;
+        const mod = server.moduleGraph.getModuleById(RESOLVED_VIRTUAL_ID);
+        if (mod) server.moduleGraph.invalidateModule(mod);
+        server.ws.send({ type: 'full-reload' });
+      };
+      server.watcher.on('add', reload);
+      server.watcher.on('change', reload);
+      server.watcher.on('unlink', reload);
     },
   };
 }

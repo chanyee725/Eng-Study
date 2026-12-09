@@ -1,5 +1,4 @@
-data/*
-!data/words/
+data/
 node_modules/
 dist/
 .dispatch/
