@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Eng Study",
+  "version": "0.2.0",
+  "description": "Day별 영단어 퀴즈 (개인용 사이드 패널)",
+  "minimum_chrome_version": "116",
+  "icons": { "128": "icon-192.png" },
+  "action": { "default_title": "Eng Study 열기" },
+  "side_panel": { "default_path": "index.html" },
+  "permissions": ["sidePanel"],
+  "background": { "service_worker": "background.js" }
+}

@@ -1,562 +1,261 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import manifest from 'virtual:study-data';
-import { BottomPlayerBar } from './components/BottomPlayerBar';
-import { DayList } from './components/DayList';
-import { isPasscodeUnlocked, PasscodeGate } from './components/PasscodeGate';
-import { QuizView } from './components/QuizView';
-import { StudyView } from './components/StudyView';
-import { loadProgress, saveProgress } from './storage';
-import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
-import { ThemeToggle } from './components/ThemeToggle';
-import type { HideTarget, PlaybackSpeed, StudyMode, StudyProgress, WordItem } from './types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import days from 'virtual:study-data';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+import { isMeaningCorrect, isWordCorrect, shuffle } from '@/lib/grade';
+import type { QuizMode, WordItem } from './types';
 
-const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25];
+const SETTINGS_KEY = 'eng-study-quiz-v1';
 
-const dayLabel = (day: number) => `Day ${String(day).padStart(2, '0')}`;
-
-interface AppCtxValue {
-  progress: StudyProgress;
-  studiedSet: Set<string>;
-  wrongSet: Set<string>;
-  wrongWords: WordItem[];
-  allWords: WordItem[];
-  dayWrongWords: (day: number) => WordItem[];
-  dayPlaying: boolean;
-  activeDay: number | null;
-  changeSpeed: (speed: PlaybackSpeed) => void;
-  changeHide: (hide: HideTarget) => void;
-  toggleDayAudio: (day?: number) => void;
-  pauseDayAudio: () => void;
-  markKnown: (word: WordItem) => void;
-  markUnknown: (word: WordItem) => void;
-  addStudied: (id: string) => void;
-  addWrong: (id: string) => void;
-  recordWrongCorrect: (id: string) => boolean;
-  markDayLearned: (day: number) => void;
+interface Settings {
+  day: number;
+  mode: QuizMode;
 }
 
-const AppCtx = createContext<AppCtxValue>(null as unknown as AppCtxValue);
-
-// Route-bound screens: read the day from the URL so reload keeps the screen.
-// Module-level so their identity is stable across App re-renders (audio ticks).
-function StudyRoute({ wrongOnly }: { wrongOnly?: boolean }) {
-  const c = useContext(AppCtx);
-  const navigate = useNavigate();
-  const { n } = useParams();
-  const [search, setSearch] = useSearchParams();
-  const day = Number(n);
-  const dayData = manifest.days.find((d) => d.day === day);
-  if (!wrongOnly && !dayData) return <Navigate to="/" replace />;
-  const index = Math.max(0, Number.parseInt(search.get('i') ?? '0', 10) || 0);
-  // A day starts in learn mode until its first pass is done; the wrong-word review only checks.
-  const learned = wrongOnly || c.progress.learnedDays.includes(day);
-  const modeParam = search.get('mode');
-  const mode: StudyMode =
-    modeParam === 'learn' || modeParam === 'check' ? modeParam : learned ? 'check' : 'learn';
-  // Pin the mode in the URL so finishing the learn pass doesn't flip the screen to check mode
-  if (modeParam !== mode) {
-    return <Navigate replace to={{ search: `?i=${index}&mode=${mode}` }} />;
+function loadSettings(): Settings {
+  const fallback: Settings = { day: days[0]?.day ?? 1, mode: 'word' };
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<Settings>;
+    return {
+      day: days.some((d) => d.day === saved.day) ? saved.day! : fallback.day,
+      mode: saved.mode === 'meaning' ? 'meaning' : 'word',
+    };
+  } catch {
+    return fallback;
   }
-  return (
-    <StudyView
-      key={wrongOnly ? 'wrong' : day}
-      title={wrongOnly ? '오답 노트 복습' : dayLabel(day)}
-      words={wrongOnly ? c.wrongWords : dayData!.words}
-      dayAudioUrl={wrongOnly ? undefined : dayData!.dayAudioUrl}
-      isDayAudioPlaying={!wrongOnly && c.dayPlaying && c.activeDay === day}
-      studiedSet={c.studiedSet}
-      wrongSet={c.wrongSet}
-      speed={c.progress.speed}
-      hide={c.progress.hide}
-      index={index}
-      onIndexChange={(i) => setSearch({ i: String(i), mode }, { replace: true })}
-      mode={mode}
-      onModeChange={(m) => setSearch({ i: '0', mode: m }, { replace: true })}
-      onLearnComplete={wrongOnly ? undefined : () => c.markDayLearned(day)}
-      onChangeSpeed={c.changeSpeed}
-      onChangeHide={c.changeHide}
-      onToggleDayAudio={wrongOnly ? undefined : () => c.toggleDayAudio(day)}
-      onPauseDayAudio={c.pauseDayAudio}
-      onMarkKnown={c.markKnown}
-      onMarkUnknown={c.markUnknown}
-      onGoQuiz={() => navigate(wrongOnly ? '/wrong' : `/day/${day}/quiz`)}
-      onGoWrongQuiz={() => navigate(wrongOnly ? '/wrong' : `/day/${day}/wrong`)}
-      onBack={() => navigate('/')}
-    />
-  );
 }
 
-function QuizRoute({ mode }: { mode: 'day' | 'day-wrong' | 'wrong' }) {
-  const c = useContext(AppCtx);
-  const navigate = useNavigate();
-  const { n } = useParams();
-  const day = Number(n);
-  const dayData = manifest.days.find((d) => d.day === day);
-  if (mode !== 'wrong' && !dayData) return <Navigate to="/" replace />;
-  const words =
-    mode === 'day' ? dayData!.words : mode === 'day-wrong' ? c.dayWrongWords(day) : c.wrongWords;
-  const title = mode === 'day' ? dayLabel(day) : mode === 'day-wrong' ? `${dayLabel(day)} 오답` : '오답 노트';
-  return (
-    <QuizView
-      key={`${mode}-${n ?? ''}`}
-      title={title}
-      words={words}
-      allWords={c.allWords}
-      isReviewMode={mode !== 'day'}
-      onRecordWrong={c.addWrong}
-      onRecordStudied={c.addStudied}
-      onReviewCorrect={c.recordWrongCorrect}
-      onBack={() => navigate('/')}
-    />
-  );
+interface Result {
+  correct: boolean;
+  given: string;
 }
-
 
 export default function App() {
-  const [unlocked, setUnlocked] = useState<boolean>(() => isPasscodeUnlocked());
-  const [progress, setProgress] = useState<StudyProgress>(() => loadProgress());
-  const navigate = useNavigate();
+  const [settings, setSettings] = useState(loadSettings);
+  const dayWords = useMemo(
+    () => days.find((d) => d.day === settings.day)?.words ?? [],
+    [settings.day],
+  );
 
-  // Single persistent HTMLAudioElement for background day playback
-  const dayAudioRef = useRef<HTMLAudioElement | null>(null);
-  const audioDays = useMemo(
-    () => manifest.days.filter((d) => Boolean(d.dayAudioUrl)),
-    [],
-  );
-  const [activeDay, setActiveDay] = useState<number | null>(
-    () => audioDays[0]?.day ?? null,
-  );
-  const [dayPlaying, setDayPlaying] = useState(false);
-  const [dayCurrent, setDayCurrent] = useState(0);
-  const [dayDuration, setDayDuration] = useState(0);
-  const pendingPlayRef = useRef(false);
+  const [queue, setQueue] = useState<WordItem[]>(() => shuffle(dayWords));
+  const [index, setIndex] = useState(0);
+  const [answer, setAnswer] = useState('');
+  const [result, setResult] = useState<Result | null>(null);
+  const [wrong, setWrong] = useState<WordItem[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    saveProgress(progress);
-  }, [progress]);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  }, [settings]);
 
-  const activeDayData = useMemo(
-    () => manifest.days.find((d) => d.day === activeDay),
-    [activeDay],
-  );
+  const start = (items: WordItem[]) => {
+    setQueue(shuffle(items));
+    setIndex(0);
+    setAnswer('');
+    setResult(null);
+    setWrong([]);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
 
-  const activeAudioIndex = useMemo(
-    () => audioDays.findIndex((d) => d.day === activeDay),
-    [audioDays, activeDay],
-  );
-  const hasPrevAudioDay = activeAudioIndex > 0;
-  const hasNextAudioDay =
-    activeAudioIndex >= 0 && activeAudioIndex < audioDays.length - 1;
+  const change = (next: Partial<Settings>) => {
+    const merged = { ...settings, ...next };
+    setSettings(merged);
+    start(days.find((d) => d.day === merged.day)?.words ?? []);
+  };
 
-  // Sync playback speed to the persistent audio element
-  useEffect(() => {
-    if (dayAudioRef.current) {
-      dayAudioRef.current.playbackRate = progress.speed;
-    }
-  }, [progress.speed]);
+  const item = queue[index];
+  const finished = queue.length > 0 && index >= queue.length;
+  const correctCount = Math.min(index, queue.length) + (result ? 1 : 0) - wrong.length;
 
-  // Load new track src when activeDay changes
-  useEffect(() => {
-    const audio = dayAudioRef.current;
-    const url = activeDayData?.dayAudioUrl;
-    if (!audio || !url) return;
+  const submit = (given: string) => {
+    if (!item || result) return;
+    const correct =
+      given.trim().length > 0 &&
+      (settings.mode === 'word'
+        ? isMeaningCorrect(given, item, dayWords)
+        : isWordCorrect(given, item, dayWords));
+    setResult({ correct, given });
+    if (!correct) setWrong((w) => [...w, item]);
+  };
 
-    const currentSrc = audio.getAttribute('src');
-    if (currentSrc !== url) {
-      audio.src = url;
-      audio.currentTime = 0;
-      setDayCurrent(0);
-      setDayDuration(0);
-    }
-    audio.playbackRate = progress.speed;
-    if (pendingPlayRef.current) {
-      pendingPlayRef.current = false;
-      void audio.play().catch(() => setDayPlaying(false));
-    }
-  }, [activeDayData, progress.speed]);
+  const next = () => {
+    setIndex((i) => i + 1);
+    setAnswer('');
+    setResult(null);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
 
-  const pauseDayAudio = useCallback(() => {
-    const audio = dayAudioRef.current;
-    if (audio && !audio.paused) {
-      audio.pause();
-    }
-  }, []);
+  const markCorrect = () => {
+    setWrong((w) => w.filter((x) => x.id !== item.id));
+    next();
+  };
 
-  const toggleDayAudio = useCallback(
-    (targetDay?: number) => {
-      const dayToUse = targetDay ?? activeDay;
-      if (dayToUse == null) return;
-      const dayObj = manifest.days.find((d) => d.day === dayToUse);
-      if (!dayObj?.dayAudioUrl) return;
-
-      const audio = dayAudioRef.current;
-      if (!audio) return;
-
-      if (dayToUse !== activeDay) {
-        pendingPlayRef.current = true;
-        setActiveDay(dayToUse);
-        return;
-      }
-
-      if (audio.paused) {
-        audio.playbackRate = progress.speed;
-        void audio.play().catch(() => setDayPlaying(false));
-      } else {
-        audio.pause();
-      }
-    },
-    [activeDay, progress.speed],
-  );
-
-  const goPrevAudioDay = useCallback(() => {
-    if (activeAudioIndex > 0) {
-      pendingPlayRef.current = dayPlaying;
-      setActiveDay(audioDays[activeAudioIndex - 1].day);
-    }
-  }, [activeAudioIndex, audioDays, dayPlaying]);
-
-  const goNextAudioDay = useCallback(() => {
-    if (activeAudioIndex >= 0 && activeAudioIndex < audioDays.length - 1) {
-      pendingPlayRef.current = dayPlaying;
-      setActiveDay(audioDays[activeAudioIndex + 1].day);
-    }
-  }, [activeAudioIndex, audioDays, dayPlaying]);
-
-  const seekDayAudio = useCallback((time: number) => {
-    setDayCurrent(time);
-    if (dayAudioRef.current) {
-      dayAudioRef.current.currentTime = time;
-    }
-  }, []);
-
-  const changeSpeed = useCallback((speed: PlaybackSpeed) => {
-    setProgress((prev) => ({ ...prev, speed }));
-  }, []);
-
-  const cycleSpeed = useCallback(() => {
-    setProgress((prev) => {
-      const idx = SPEEDS.indexOf(prev.speed);
-      const next = SPEEDS[(idx + 1) % SPEEDS.length];
-      return { ...prev, speed: next };
-    });
-  }, []);
-
-  // Register Media Session API for lock-screen / background playback controls
-  useEffect(() => {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
-      return;
-    }
-    if (activeDay == null) return;
-
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: `Day ${activeDay}`,
-      artist: '노랭이 보카',
-      album: '40일 영단어',
-      artwork: [
-        { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-        { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
-      ],
-    });
-
-    const handlePlay = () => {
-      const audio = dayAudioRef.current;
-      if (!audio) return;
-      audio.playbackRate = progress.speed;
-      void audio.play().catch(() => setDayPlaying(false));
-    };
-    const handlePause = () => {
-      dayAudioRef.current?.pause();
-    };
-    const handleSeekBackward = (details: MediaSessionActionDetails) => {
-      const audio = dayAudioRef.current;
-      if (!audio) return;
-      const offset = details.seekOffset ?? 10;
-      audio.currentTime = Math.max(0, audio.currentTime - offset);
-      setDayCurrent(audio.currentTime);
-    };
-    const handleSeekForward = (details: MediaSessionActionDetails) => {
-      const audio = dayAudioRef.current;
-      if (!audio) return;
-      const offset = details.seekOffset ?? 10;
-      const max = Number.isFinite(audio.duration) ? audio.duration : audio.currentTime + offset;
-      audio.currentTime = Math.min(max, audio.currentTime + offset);
-      setDayCurrent(audio.currentTime);
-    };
-    const handlePrevTrack = () => {
-      if (activeAudioIndex > 0) {
-        pendingPlayRef.current = true;
-        setActiveDay(audioDays[activeAudioIndex - 1].day);
-      }
-    };
-    const handleNextTrack = () => {
-      if (activeAudioIndex >= 0 && activeAudioIndex < audioDays.length - 1) {
-        pendingPlayRef.current = true;
-        setActiveDay(audioDays[activeAudioIndex + 1].day);
-      }
-    };
-
-    navigator.mediaSession.setActionHandler('play', handlePlay);
-    navigator.mediaSession.setActionHandler('pause', handlePause);
-    navigator.mediaSession.setActionHandler('seekbackward', handleSeekBackward);
-    navigator.mediaSession.setActionHandler('seekforward', handleSeekForward);
-    navigator.mediaSession.setActionHandler(
-      'previoustrack',
-      hasPrevAudioDay ? handlePrevTrack : null,
+  if (days.length === 0) {
+    return (
+      <main className="p-4 text-sm text-muted-foreground">
+        <p className="font-medium text-foreground">단어 파일이 없어요.</p>
+        <p className="mt-2">
+          <code>data/</code> 폴더에 <code>Day - 1.xlsx</code> 같은 엑셀 파일을 넣고{' '}
+          <code>npm run build</code> 후 확장 프로그램을 새로고침하세요.
+        </p>
+      </main>
     );
-    navigator.mediaSession.setActionHandler(
-      'nexttrack',
-      hasNextAudioDay ? handleNextTrack : null,
-    );
-
-    return () => {
-      navigator.mediaSession.setActionHandler('play', null);
-      navigator.mediaSession.setActionHandler('pause', null);
-      navigator.mediaSession.setActionHandler('seekbackward', null);
-      navigator.mediaSession.setActionHandler('seekforward', null);
-      navigator.mediaSession.setActionHandler('previoustrack', null);
-      navigator.mediaSession.setActionHandler('nexttrack', null);
-    };
-  }, [
-    activeDay,
-    activeAudioIndex,
-    audioDays,
-    hasPrevAudioDay,
-    hasNextAudioDay,
-    progress.speed,
-  ]);
-
-  // Update Media Session playbackState and positionState
-  useEffect(() => {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
-      return;
-    }
-    navigator.mediaSession.playbackState = dayPlaying ? 'playing' : 'paused';
-    if (
-      'setPositionState' in navigator.mediaSession &&
-      Number.isFinite(dayDuration) &&
-      dayDuration > 0
-    ) {
-      try {
-        navigator.mediaSession.setPositionState({
-          duration: dayDuration,
-          playbackRate: progress.speed,
-          position: Math.min(dayCurrent, dayDuration),
-        });
-      } catch {
-        // Ignore invalid position state on transient metadata updates
-      }
-    }
-  }, [dayPlaying, dayDuration, dayCurrent, progress.speed]);
-
-  const studiedSet = useMemo(
-    () => new Set(progress.studiedIds),
-    [progress.studiedIds],
-  );
-  const wrongSet = useMemo(
-    () => new Set(Object.values(progress.wrongByDay).flat()),
-    [progress.wrongByDay],
-  );
-
-  const allWords = useMemo<WordItem[]>(
-    () => manifest.days.flatMap((d) => d.words),
-    [],
-  );
-
-  const dayOfWord = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const d of manifest.days) for (const w of d.words) map.set(w.id, d.day);
-    return map;
-  }, []);
-
-  const wrongWords = useMemo(
-    () => allWords.filter((w) => wrongSet.has(w.id)),
-    [allWords, wrongSet],
-  );
-
-  const dayWrongWords = useCallback(
-    (day: number) => {
-      const ids = new Set(progress.wrongByDay[String(day)] ?? []);
-      return allWords.filter((w) => ids.has(w.id));
-    },
-    [allWords, progress.wrongByDay],
-  );
-
-  const addStudied = (id: string) => {
-    setProgress((prev) =>
-      prev.studiedIds.includes(id)
-        ? prev
-        : { ...prev, studiedIds: [...prev.studiedIds, id] },
-    );
-  };
-
-  const addWrong = (id: string) => {
-    const day = dayOfWord.get(id);
-    if (day == null) return;
-    setProgress((prev) => {
-      const key = String(day);
-      const list = prev.wrongByDay[key] ?? [];
-      const { [id]: _drop, ...streak } = prev.wrongCorrectStreak;
-      void _drop;
-      return {
-        ...prev,
-        wrongByDay: list.includes(id)
-          ? prev.wrongByDay
-          : { ...prev.wrongByDay, [key]: [...list, id] },
-        wrongCorrectStreak: streak,
-      };
-    });
-  };
-
-  const markKnown = (word: WordItem) => addStudied(word.id);
-  const markUnknown = (word: WordItem) => addWrong(word.id);
-
-  /** Records a correct wrong-quiz answer. Returns true when the word left the wrong list (2nd correct). */
-  const recordWrongCorrect = (id: string): boolean => {
-    const day = dayOfWord.get(id);
-    const streak = (progress.wrongCorrectStreak[id] ?? 0) + 1;
-    const removed = streak >= 2;
-    setProgress((prev) => {
-      const { [id]: _drop, ...rest } = prev.wrongCorrectStreak;
-      void _drop;
-      if (!removed || day == null) {
-        return { ...prev, wrongCorrectStreak: { ...rest, [id]: streak } };
-      }
-      const key = String(day);
-      const list = (prev.wrongByDay[key] ?? []).filter((x) => x !== id);
-      const wrongByDay = { ...prev.wrongByDay };
-      if (list.length > 0) wrongByDay[key] = list;
-      else delete wrongByDay[key];
-      return { ...prev, wrongByDay, wrongCorrectStreak: rest };
-    });
-    return removed;
-  };
-
-  const changeHide = (hide: HideTarget) => setProgress((prev) => ({ ...prev, hide }));
-
-  const markDayLearned = (day: number) =>
-    setProgress((prev) =>
-      prev.learnedDays.includes(day)
-        ? prev
-        : { ...prev, learnedDays: [...prev.learnedDays, day] },
-    );
-
-  const resetProgress = () => {
-    {
-      setProgress({
-        studiedIds: [],
-        wrongByDay: {},
-        wrongCorrectStreak: {},
-        speed: progress.speed,
-        hide: progress.hide,
-        learnedDays: [],
-      });
-    }
-  };
-
-  const ctx: AppCtxValue = {
-    progress,
-    studiedSet,
-    wrongSet,
-    wrongWords,
-    allWords,
-    dayWrongWords,
-    dayPlaying,
-    activeDay,
-    changeSpeed,
-    changeHide,
-    toggleDayAudio,
-    pauseDayAudio,
-    markKnown,
-    markUnknown,
-    addStudied,
-    addWrong,
-    recordWrongCorrect,
-    markDayLearned,
-  };
-
-  if (!unlocked) {
-    return <PasscodeGate onUnlock={() => setUnlocked(true)} />;
   }
 
   return (
-    <AppCtx.Provider value={ctx}>
-    <div className={`min-h-dvh bg-background ${activeDay !== null ? 'pb-32' : ''}`}>
-      <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
-        <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-2">
-          <button
-            type="button"
-            className="flex items-baseline gap-2"
-            onClick={() => navigate('/')}
-          >
-            <span className="text-lg font-bold">노랭이 보카</span>
-            <span className="text-xs text-muted-foreground">40일 영단어</span>
-          </button>
-          <ThemeToggle />
+    <main className="flex min-h-screen flex-col gap-3 p-3 text-sm">
+      <header className="flex items-center gap-2">
+        <select
+          aria-label="Day"
+          className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+          value={settings.day}
+          onChange={(e) => change({ day: Number(e.target.value) })}
+        >
+          {days.map((d) => (
+            <option key={d.day} value={d.day}>
+              Day {d.day} ({d.words.length})
+            </option>
+          ))}
+        </select>
+        <div className="ml-auto flex rounded-md border border-input p-0.5" role="group" aria-label="문제 방식">
+          {(
+            [
+              ['word', '단어 → 뜻'],
+              ['meaning', '뜻 → 단어'],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={settings.mode === mode}
+              onClick={() => settings.mode !== mode && change({ mode })}
+              className={cn(
+                'rounded px-2 py-1 text-xs transition-colors',
+                settings.mode === mode
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-xl px-4 py-4">
-        <Routes>
-          <Route
-            path="/"
-            element={
-              <DayList
-                days={manifest.days}
-                studiedSet={studiedSet}
-                wrongByDay={progress.wrongByDay}
-                activeDay={activeDay}
-                isDayPlaying={dayPlaying}
-                onSelectDay={(day, mode) =>
-                  navigate(`/day/${day}/${mode === 'wrong-quiz' ? 'wrong' : mode}`)
-                }
-                onPlayDay={(day) => toggleDayAudio(day)}
-                onStartWrongReview={(mode) =>
-                  navigate(mode === 'study' ? '/wrong/study' : '/wrong')
-                }
-                onResetProgress={resetProgress}
-              />
-            }
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div className="h-1 flex-1 overflow-hidden rounded bg-muted">
+          <div
+            className="h-full bg-primary transition-[width]"
+            style={{ width: `${queue.length ? (Math.min(index, queue.length) / queue.length) * 100 : 0}%` }}
           />
-          <Route path="/day/:n/study" element={<StudyRoute />} />
-          <Route path="/day/:n/quiz" element={<QuizRoute mode="day" />} />
-          <Route path="/day/:n/wrong" element={<QuizRoute mode="day-wrong" />} />
-          <Route path="/wrong/study" element={<StudyRoute wrongOnly />} />
-          <Route path="/wrong" element={<QuizRoute mode="wrong" />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </main>
+        </div>
+        <span>
+          {Math.min(index + (finished ? 0 : 1), queue.length)} / {queue.length}
+        </span>
+        <span className="text-success">✓ {correctCount}</span>
+        <span className="text-destructive">✗ {wrong.length}</span>
+      </div>
 
-      <audio
-        ref={dayAudioRef}
-        preload="metadata"
-        onPlay={() => setDayPlaying(true)}
-        onPause={() => setDayPlaying(false)}
-        onEnded={() => setDayPlaying(false)}
-        onTimeUpdate={(e) => setDayCurrent(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => {
-          setDayDuration(e.currentTarget.duration);
-          e.currentTarget.playbackRate = progress.speed;
-        }}
-      />
+      {finished ? (
+        <section className="rounded-lg border p-4 text-center">
+          <p className="text-base font-semibold">
+            {queue.length - wrong.length} / {queue.length} 맞음
+          </p>
+          {wrong.length > 0 && (
+            <ul className="mt-3 space-y-1 text-left text-xs">
+              {wrong.map((w) => (
+                <li key={w.id} className="flex gap-2">
+                  <span className="font-medium">{w.word}</span>
+                  <span className="text-muted-foreground">{w.meaning}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-4 flex justify-center gap-2">
+            {wrong.length > 0 && (
+              <Button size="sm" onClick={() => start(wrong)}>
+                틀린 것만 다시
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => start(dayWords)}>
+              처음부터
+            </Button>
+          </div>
+        </section>
+      ) : item ? (
+        <section className="flex flex-col gap-2">
+          <div className="flex min-h-24 items-center justify-center rounded-lg border bg-card px-3 py-4 text-center text-lg font-semibold break-keep">
+            {settings.mode === 'word' ? item.word : item.meaning}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (result) next();
+              else if (answer.trim()) submit(answer);
+            }}
+          >
+            <Input
+              ref={inputRef}
+              autoFocus
+              value={answer}
+              readOnly={!!result}
+              onChange={(e) => setAnswer(e.target.value)}
+              placeholder={settings.mode === 'word' ? '뜻 입력 후 Enter' : '단어 입력 후 Enter'}
+              lang={settings.mode === 'word' ? 'ko' : 'en'}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={result ? !result.correct : undefined}
+            />
+          </form>
 
-      {activeDay !== null && activeDayData?.dayAudioUrl && (
-        <BottomPlayerBar
-          activeDay={activeDay}
-          isPlaying={dayPlaying}
-          currentTime={dayCurrent}
-          duration={dayDuration}
-          speed={progress.speed}
-          hasPrevDay={hasPrevAudioDay}
-          hasNextDay={hasNextAudioDay}
-          onTogglePlay={() => toggleDayAudio()}
-          onPrevDay={goPrevAudioDay}
-          onNextDay={goNextAudioDay}
-          onSeek={seekDayAudio}
-          onCycleSpeed={cycleSpeed}
-          onOpenDay={(day) => navigate(`/day/${day}/study`)}
-        />
+          {result && (
+            <div
+              className={cn(
+                'rounded-md px-3 py-2 text-xs',
+                result.correct ? 'bg-success/10 text-success' : 'bg-destructive/10 text-destructive',
+              )}
+            >
+              <p className="font-medium">{result.correct ? '정답' : result.given ? '오답' : '모름'}</p>
+              <p className="mt-1 text-foreground">
+                <span className="font-medium">{item.word}</span> — {item.meaning}
+              </p>
+              {item.note && <p className="mt-1 text-muted-foreground">{item.note}</p>}
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            {result ? (
+              <>
+                {!result.correct && result.given && (
+                  <Button size="sm" variant="outline" onClick={markCorrect}>
+                    맞은 걸로
+                  </Button>
+                )}
+                <Button size="sm" className="ml-auto" onClick={next}>
+                  다음 (Enter)
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button size="sm" variant="outline" onClick={() => submit('')}>
+                  모름
+                </Button>
+                <Button
+                  size="sm"
+                  className="ml-auto"
+                  disabled={!answer.trim()}
+                  onClick={() => submit(answer)}
+                >
+                  확인 (Enter)
+                </Button>
+              </>
+            )}
+          </div>
+        </section>
+      ) : (
+        <p className="text-muted-foreground">이 Day에는 단어가 없어요.</p>
       )}
-    </div>
-    </AppCtx.Provider>
+    </main>
   );
 }
