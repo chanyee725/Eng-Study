@@ -1,6 +1,8 @@
 data/
 node_modules/
 dist/
+dist-web/
+apps-script/Index.html
 .dispatch/
 *.tsbuildinfo
 .env

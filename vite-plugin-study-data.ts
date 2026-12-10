@@ -173,7 +173,8 @@ function loadDays(): DayData[] {
     .map(([day, words]) => ({ day, words }));
 }
 
-export function studyDataPlugin(): Plugin {
+/** empty: leave out the local data/ words (the web app reads them from Google Sheets). */
+export function studyDataPlugin({ empty = false }: { empty?: boolean } = {}): Plugin {
   return {
     name: 'study-data',
     resolveId(id) {
@@ -181,6 +182,7 @@ export function studyDataPlugin(): Plugin {
     },
     load(id) {
       if (id !== RESOLVED_VIRTUAL_ID) return;
+      if (empty) return 'export default [];';
       if (fs.existsSync(DATA_DIR)) this.addWatchFile(DATA_DIR);
       return `export default ${JSON.stringify(loadDays())};`;
     },

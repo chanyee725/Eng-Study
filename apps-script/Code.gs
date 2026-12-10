@@ -18,6 +18,11 @@
  *   - 다음 사용자 권한으로 실행: 나
  *   - 액세스 권한이 있는 사용자: 모든 사용자
  *   배포 후 발급된 웹 앱 URL(.../exec)을 Eng-Study 확장 프로그램 설정에 입력합니다.
+ *
+ * 웹 앱 화면:
+ *   `npm run build:web` 으로 만든 apps-script/Index.html 을 같은 프로젝트에 HTML 파일 "Index" 로 추가하면
+ *   웹 앱 URL(.../exec)을 브라우저로 열었을 때 확장 프로그램과 같은 화면이 뜹니다.
+ *   확장 프로그램은 ?api=1 을 붙여 JSON 을 받습니다.
  */
 
 // 드라이브 폴더 방식일 때만 폴더 ID 입력. 시트 1개(탭별 Day) 방식이면 빈 문자열로 두세요.
@@ -30,8 +35,15 @@ const API_TOKEN = '';
 const YELLOW_HEX = '#ffe599';
 
 function doGet(e) {
+  const params = (e && e.parameter) || {};
+  // 확장 프로그램(?api=1, 예전 빌드는 ?token=...)은 JSON, 브라우저로 열면 웹 앱 화면
+  if (!params.api && params.token === undefined) {
+    return HtmlService.createHtmlOutputFromFile('Index')
+      .setTitle('Eng Study')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
   try {
-    verifyToken_(e && e.parameter ? e.parameter.token : '');
+    verifyToken_(params.token || '');
     const days = loadAllDays_();
     return jsonResponse_({ ok: true, days: days });
   } catch (err) {
@@ -53,6 +65,28 @@ function doPost(e) {
     throw new Error('지원하지 않는 요청입니다: ' + body.action);
   } catch (err) {
     return jsonResponse_({ ok: false, error: err.message || String(err) });
+  }
+}
+
+/** 웹 앱 화면에서 google.script.run 으로 호출: 모든 Day 단어 */
+function apiGetDays(token) {
+  try {
+    verifyToken_(token || '');
+    return { ok: true, days: loadAllDays_() };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
+  }
+}
+
+/** 웹 앱 화면에서 google.script.run 으로 호출: 부족한 단어 노란색 표시 */
+function apiSetFlag(body) {
+  try {
+    body = body || {};
+    verifyToken_(body.token || '');
+    const updatedRow = setRowFlag_(body);
+    return { ok: true, row: updatedRow, flagged: !!body.flagged };
+  } catch (err) {
+    return { ok: false, error: err.message || String(err) };
   }
 }
 

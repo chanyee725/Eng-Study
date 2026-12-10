@@ -4,15 +4,44 @@ const CONFIG_KEY = 'eng-study-drive-config-v1';
 const CACHE_KEY = 'eng-study-drive-cache-v1';
 const LOCAL_FLAGS_KEY = 'eng-study-local-flags-v1';
 
+type ScriptRunner = {
+  withSuccessHandler(fn: (value: unknown) => void): ScriptRunner;
+  withFailureHandler(fn: (err: Error) => void): ScriptRunner;
+} & Record<string, (...args: unknown[]) => void>;
+
+declare const google: { script?: { run?: ScriptRunner } } | undefined;
+
+/** True when the page is served by the Apps Script web app itself (HtmlService). */
+export const isWebApp: boolean =
+  typeof google !== 'undefined' && typeof google?.script?.run !== 'undefined';
+
+/** Stand-in URL for the Apps Script web app the page is served from. */
+export const WEB_APP_URL = 'apps-script:self';
+
+/** Call a server function of the Apps Script project through google.script.run. */
+function runServer<T>(fn: string, ...args: unknown[]): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const runner = google!.script!.run!
+      .withSuccessHandler((value) => resolve(value as T))
+      .withFailureHandler((err) => reject(err instanceof Error ? err : new Error(String(err))));
+    runner[fn](...args);
+  });
+}
+
 export function loadDriveConfig(): DriveConfig {
   try {
     const raw = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? '{}') as Partial<DriveConfig>;
     return {
-      scriptUrl: typeof raw.scriptUrl === 'string' ? raw.scriptUrl.trim() : '',
+      // Served by the Apps Script web app: always connected to that script.
+      scriptUrl: isWebApp
+        ? WEB_APP_URL
+        : typeof raw.scriptUrl === 'string'
+          ? raw.scriptUrl.trim()
+          : '',
       token: typeof raw.token === 'string' ? raw.token.trim() : '',
     };
   } catch {
-    return { scriptUrl: '', token: '' };
+    return { scriptUrl: isWebApp ? WEB_APP_URL : '', token: '' };
   }
 }
 
@@ -78,11 +107,17 @@ async function parseScriptJson<T>(res: Response): Promise<T> {
 }
 
 export async function fetchDriveDays(config: DriveConfig): Promise<DayData[]> {
-  const url = new URL(config.scriptUrl);
-  if (config.token) url.searchParams.set('token', config.token);
-
-  const res = await fetch(url.toString(), { method: 'GET', redirect: 'follow' });
-  const data = await parseScriptJson<{ ok: boolean; days?: DayData[]; error?: string }>(res);
+  let data: { ok: boolean; days?: DayData[]; error?: string };
+  if (isWebApp) {
+    data = await runServer('apiGetDays', config.token);
+  } else {
+    const url = new URL(config.scriptUrl);
+    // api=1 asks for JSON; without it the web app serves this page as HTML.
+    url.searchParams.set('api', '1');
+    if (config.token) url.searchParams.set('token', config.token);
+    const res = await fetch(url.toString(), { method: 'GET', redirect: 'follow' });
+    data = await parseScriptJson(res);
+  }
   if (!data.ok || !Array.isArray(data.days)) {
     throw new Error(data.error || 'Google Drive 단어를 불러오지 못했습니다.');
   }
@@ -98,28 +133,29 @@ export async function syncRowFlag(
     throw new Error('시트 위치 정보가 없는 단어입니다. 새로고침 후 다시 시도하세요.');
   }
 
-  // Use text/plain so browsers skip CORS preflight (Apps Script doesn't handle OPTIONS).
-  const res = await fetch(config.scriptUrl, {
-    method: 'POST',
-    redirect: 'follow',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
-      action: 'setFlag',
-      token: config.token,
-      fileId: item.sheet.fileId ?? '',
-      sheetName: item.sheet.sheetName,
-      row: item.sheet.row,
-      word: item.word,
-      flagged,
-    }),
-  });
+  const body = {
+    action: 'setFlag',
+    token: config.token,
+    fileId: item.sheet.fileId ?? '',
+    sheetName: item.sheet.sheetName,
+    row: item.sheet.row,
+    word: item.word,
+    flagged,
+  };
 
-  const data = await parseScriptJson<{
-    ok: boolean;
-    row?: number;
-    flagged?: boolean;
-    error?: string;
-  }>(res);
+  let data: { ok: boolean; row?: number; flagged?: boolean; error?: string };
+  if (isWebApp) {
+    data = await runServer('apiSetFlag', body);
+  } else {
+    // Use text/plain so browsers skip CORS preflight (Apps Script doesn't handle OPTIONS).
+    const res = await fetch(config.scriptUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+    });
+    data = await parseScriptJson(res);
+  }
   if (!data.ok) {
     throw new Error(data.error || 'Google Sheets 배경색 반영에 실패했습니다.');
   }
