@@ -10,6 +10,10 @@ Clips are cached in audio/.cache so re-runs only synthesize new or changed words
 
     uv run scripts/make_audio.py              # every Day in data/
     uv run scripts/make_audio.py --day 1 3    # only Day 1 and Day 3
+    SCRIPT_URL=... uv run scripts/make_audio.py --sheet   # every Day from Google Sheets
+
+--sheet reads the words from the Apps Script web app (SCRIPT_URL, optional SCRIPT_TOKEN;
+the VITE_ names work too) instead of data/*.xlsx.
 
 Finished files are also copied to web/public/audio/ with an index.json, so the
 web app's 듣기 panel can play them after the next Vercel deploy.
@@ -24,6 +28,8 @@ import json
 import re
 import shutil
 import subprocess
+import urllib.parse
+import urllib.request
 import sys
 import tempfile
 from pathlib import Path
@@ -87,23 +93,57 @@ def day_files(days: list[int] | None) -> dict[int, Path]:
     return dict(sorted(found.items()))
 
 
-async def synth(text: str, voice: str, cache: Path, sem: asyncio.Semaphore) -> Path:
+def sheet_days(days: list[int] | None) -> dict[int, list[tuple[str, str]]]:
+    import os
+    url = os.environ.get("SCRIPT_URL") or os.environ.get("VITE_SCRIPT_URL")
+    token = os.environ.get("SCRIPT_TOKEN") or os.environ.get("VITE_SCRIPT_TOKEN") or ""
+    if not url:
+        sys.exit("--sheet needs SCRIPT_URL (the Apps Script web app .../exec URL)")
+    query = {"api": "1", **({"token": token} if token else {})}
+    sep = "&" if "?" in url else "?"
+    with urllib.request.urlopen(url + sep + urllib.parse.urlencode(query), timeout=120) as res:
+        data = json.load(res)
+    if not data.get("ok"):
+        sys.exit(f"Apps Script error: {data.get('error', 'unknown')}")
+    out = {}
+    for d in data["days"]:
+        words = [(clean_word(w["word"]), clean_meaning(w["meaning"])) for w in d["words"]]
+        words = [(w, m) for w, m in words if w and m]
+        if words and (not days or d["day"] in days):
+            out[int(d["day"])] = words
+    return dict(sorted(out.items()))
+
+
+def speakable(text: str) -> str:
+    """Strip symbols the TTS voice can't read ('~', '->', emoji, ...)."""
+    text = re.sub(r"[~→⇒<>=*_#|^`\\]+", " ", text)
+    text = re.sub(r"[^\w\s,.'?!-]", " ", text)
+    return re.sub(r"\s+", " ", text).strip(" ,.-")
+
+
+async def synth(text: str, voice: str, cache: Path, sem: asyncio.Semaphore) -> Path | None:
+    """One cached clip, or None (with a warning) when the voice can't read the text."""
     key = hashlib.sha1(f"{voice}|{text}".encode()).hexdigest()[:16]
     out = cache / f"{key}.mp3"
     if out.exists() and out.stat().st_size > 0:
         return out
+    tries = [text] + ([speakable(text)] if speakable(text) not in ("", text) else [])
     async with sem:
-        for attempt in range(4):
-            try:
+        for candidate in tries:
+            for attempt in range(3):
                 tmp = out.with_suffix(".part")
-                await edge_tts.Communicate(text, voice).save(str(tmp))
-                tmp.replace(out)
-                return out
-            except Exception:
-                if attempt == 3:
-                    raise
-                await asyncio.sleep(2 * (attempt + 1))
-    return out
+                try:
+                    await edge_tts.Communicate(candidate, voice).save(str(tmp))
+                    tmp.replace(out)
+                    return out
+                except edge_tts.exceptions.NoAudioReceived:
+                    break  # this text can't be spoken; try the cleaned-up version
+                except Exception:
+                    if attempt == 2:
+                        raise
+                    await asyncio.sleep(2 * (attempt + 1))
+    print(f"  skipped (voice can't read): {text!r}", file=sys.stderr)
+    return None
 
 
 def silence(seconds: float, workdir: Path) -> Path:
@@ -128,21 +168,24 @@ async def main() -> None:
     ap.add_argument("--day", type=int, nargs="*", help="only these Day numbers")
     ap.add_argument("--gap", type=float, default=0.7, help="pause between word and meaning (s)")
     ap.add_argument("--next", type=float, default=1.5, help="pause before the next word (s)")
+    ap.add_argument("--sheet", action="store_true", help="read words from the Apps Script web app")
     args = ap.parse_args()
 
     if not shutil.which("ffmpeg"):
         sys.exit("ffmpeg is required")
-    files = day_files(args.day)
-    if not files:
-        sys.exit("no data/Day - N.xlsx files found")
+    if args.sheet:
+        all_words = sheet_days(args.day)
+    else:
+        all_words = {d: read_day(p) for d, p in day_files(args.day).items()}
+    if not all_words:
+        sys.exit("no Day words found")
 
     out_dir = ROOT / "audio"
     cache = out_dir / ".cache"
     cache.mkdir(parents=True, exist_ok=True)
     sem = asyncio.Semaphore(6)
 
-    for day, path in files.items():
-        words = read_day(path)
+    for day, words in all_words.items():
         en = await asyncio.gather(*(synth(w, EN_VOICE, cache, sem) for w, _ in words))
         ko = await asyncio.gather(*(synth(m, KO_VOICE, cache, sem) for _, m in words))
         # Clips are mp3s of differing sample rate; resample each to WAV so concat is seamless.
@@ -150,7 +193,8 @@ async def main() -> None:
             work = Path(td)
             gap, nxt = silence(args.gap, work), silence(args.next, work)
             parts = []
-            for i, (e, k) in enumerate(zip(en, ko)):
+            pairs = [(e, k) for e, k in zip(en, ko) if e and k]
+            for i, (e, k) in enumerate(pairs):
                 wavs = []
                 for j, clip in enumerate((e, k)):
                     wav = work / f"{i}_{j}.wav"
@@ -160,8 +204,8 @@ async def main() -> None:
                 parts += [wavs[0], gap, wavs[1], nxt]
             out = out_dir / f"Day-{day:02d}.mp3"
             build_mp3(parts, out)
-        print(f"Day {day}: {len(words)} words -> {out.relative_to(ROOT)}")
-        publish(out, day, len(words))
+        print(f"Day {day}: {len(pairs)} words -> {out.relative_to(ROOT)}")
+        publish(out, day, len(pairs))
 
 
 def publish(mp3: Path, day: int, words: int) -> None:
