@@ -3,7 +3,7 @@
   "outputDirectory": "dist-vercel",
   "rewrites": [
     {
-      "source": "/((?!assets/|icon|manifest\\.webmanifest).*)",
+      "source": "/((?!assets/|audio/|icon|manifest\\.webmanifest).*)",
       "destination": "/index.html"
     }
   ]

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, RefreshCw, Settings, X } from 'lucide-react';
+import { Headphones, Loader2, RefreshCw, Settings, X } from 'lucide-react';
 import { Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,6 +14,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { DayList } from './components/DayList';
+import { ListenPanel } from './components/ListenPanel';
 import { Logo } from './components/Logo';
 import { isPasscodeUnlocked, PasscodeGate } from './components/PasscodeGate';
 import { QuizView } from './components/QuizView';
@@ -163,6 +164,7 @@ export default function App() {
   const [loading, setLoading] = useState(() => loadSheetConfig().scriptUrl.length > 0);
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [listenOpen, setListenOpen] = useState(false);
   const [urlDraft, setUrlDraft] = useState(config.scriptUrl);
   const [tokenDraft, setTokenDraft] = useState(config.token);
 
@@ -411,6 +413,16 @@ export default function App() {
               )}
             </button>
             <div className="flex items-center">
+              <Button
+                variant={listenOpen ? 'secondary' : 'ghost'}
+                size="icon"
+                aria-label="듣기"
+                title="듣기"
+                aria-pressed={listenOpen}
+                onClick={() => setListenOpen((v) => !v)}
+              >
+                <Headphones />
+              </Button>
               {connected && (
                 <Button
                   variant="ghost"
@@ -454,6 +466,8 @@ export default function App() {
               </button>
             </div>
           )}
+
+          <ListenPanel open={listenOpen} />
 
           <Routes>
             <Route
