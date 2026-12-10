@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 import {
   clearCachedDriveDays,
   fetchDriveDays,
+  isWebApp,
   loadCachedDriveDays,
   loadDriveConfig,
   loadLocalFlags,
@@ -249,14 +250,14 @@ export default function App() {
   const handleSaveDriveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned: DriveConfig = {
-      scriptUrl: urlDraft.trim(),
+      scriptUrl: isWebApp ? driveConfig.scriptUrl : urlDraft.trim(),
       token: tokenDraft.trim(),
     };
     if (!cleaned.scriptUrl) {
       handleDisconnectDrive();
       return;
     }
-    if (!/^https:\/\/script\.google\.com\//i.test(cleaned.scriptUrl)) {
+    if (!isWebApp && !/^https:\/\/script\.google\.com\//i.test(cleaned.scriptUrl)) {
       setSyncError('Google Apps Script 웹 앱 URL(https://script.google.com/...)을 입력하세요.');
       return;
     }
@@ -310,7 +311,13 @@ export default function App() {
   const shown = Math.min(index + (finished ? 0 : 1), queue.length);
 
   return (
-    <main className="flex min-h-screen flex-col gap-3 p-3 text-sm">
+    <main
+      className={cn(
+        'flex min-h-screen flex-col gap-3 p-3 text-sm',
+        // Web app: same panel look, centered with a readable width on wide screens
+        isWebApp && 'mx-auto w-full max-w-xl sm:px-4 sm:py-6',
+      )}
+    >
       <div className="flex items-center gap-1.5">
         <Tabs
           className="flex-1"
@@ -341,8 +348,8 @@ export default function App() {
           type="button"
           size="icon-sm"
           variant={settingsOpen ? 'secondary' : 'outline'}
-          aria-label="Google Drive 연동 설정"
-          title="Google Drive 연동 설정"
+          aria-label={isWebApp ? 'API 토큰 설정' : 'Google Drive 연동 설정'}
+          title={isWebApp ? 'API 토큰 설정' : 'Google Drive 연동 설정'}
           onClick={() => {
             setUrlDraft(driveConfig.scriptUrl);
             setTokenDraft(driveConfig.token);
@@ -363,20 +370,26 @@ export default function App() {
       {settingsOpen && (
         <Card className="gap-3 py-3">
           <CardHeader className="px-3.5">
-            <CardTitle className="text-sm">Google Drive 연동 (Apps Script)</CardTitle>
+            <CardTitle className="text-sm">
+              {isWebApp ? 'API 토큰' : 'Google Drive 연동 (Apps Script)'}
+            </CardTitle>
             <CardDescription className="text-xs">
-              부족한 단어를 체크하면 연결된 Google 스프레드시트 행에 노란색 배경이 반영됩니다.
+              {isWebApp
+                ? 'Code.gs에 API_TOKEN을 설정했다면 같은 값을 입력하세요.'
+                : '부족한 단어를 체크하면 연결된 Google 스프레드시트 행에 노란색 배경이 반영됩니다.'}
             </CardDescription>
           </CardHeader>
           <form onSubmit={(e) => void handleSaveDriveConfig(e)}>
             <CardContent className="flex flex-col gap-2 px-3.5">
-              <Input
-                value={urlDraft}
-                onChange={(e) => setUrlDraft(e.target.value)}
-                placeholder="https://script.google.com/macros/s/.../exec"
-                aria-label="Apps Script 웹 앱 URL"
-                className="h-8 text-xs"
-              />
+              {!isWebApp && (
+                <Input
+                  value={urlDraft}
+                  onChange={(e) => setUrlDraft(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  aria-label="Apps Script 웹 앱 URL"
+                  className="h-8 text-xs"
+                />
+              )}
               <Input
                 value={tokenDraft}
                 onChange={(e) => setTokenDraft(e.target.value)}
@@ -389,7 +402,7 @@ export default function App() {
               <Button type="submit" size="sm" disabled={syncing}>
                 {syncing ? '동기화 중...' : '저장 및 동기화'}
               </Button>
-              {isDriveConnected && (
+              {isDriveConnected && !isWebApp && (
                 <Button
                   type="button"
                   size="sm"
