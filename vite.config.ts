@@ -36,13 +36,24 @@ function inlineSingleFile(): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
+  // vercel: the 노랭이 보카 web app in web/, a separate app from the extension
+  if (mode === 'vercel') {
+    return {
+      root: path.resolve(__dirname, 'web'),
+      plugins: [react(), tailwindcss()],
+      resolve: { alias: { '@': path.resolve(__dirname, 'web/src') } },
+      build: { outDir: path.resolve(__dirname, 'dist-vercel'), emptyOutDir: true },
+    };
+  }
+
+  // web: the extension UI as one file for Apps Script HtmlService
   const web = mode === 'web';
   return {
     // Relative asset paths so the build loads from chrome-extension://<id>/index.html
     base: './',
     plugins: [react(), tailwindcss(), studyDataPlugin({ empty: web }), web && inlineSingleFile()],
     resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
-    // The web app build skips the extension files in public/
+    // The Apps Script page skips the extension files in public/
     publicDir: web ? false : 'public',
     build: web
       ? {
