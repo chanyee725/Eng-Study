@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pause, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
+import { ChevronUp, Pause, Play, Repeat, SkipBack, SkipForward } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 
 /** One entry of /audio/index.json, written by scripts/make_audio.py */
@@ -21,11 +21,24 @@ function fmt(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+const dayLabel = (day: number) => `Day ${String(day).padStart(2, '0')}`;
+
 /**
  * Plays the per-Day listening MP3s. "전체" plays every Day in order and starts over;
- * a single Day repeats itself. Stays mounted while the panel is hidden so playback continues.
+ * a single Day repeats itself. Always mounted so the <audio> survives route changes:
+ * full controls live in a bottom sheet, and once playback starts a compact mini-player
+ * stays fixed to the bottom of the screen (closing the sheet keeps playing).
  */
-export function ListenPanel({ open }: { open: boolean }) {
+export function ListenPanel({
+  open,
+  onOpenChange,
+  onBarChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Tells the layout whether the bottom mini-player is showing, so it can pad the content. */
+  onBarChange?: (visible: boolean) => void;
+}) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [tracks, setTracks] = useState<Track[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -35,6 +48,7 @@ export function ListenPanel({ open }: { open: boolean }) {
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [rate, setRate] = useState(1);
+  const [started, setStarted] = useState(false); // playback has begun at least once
 
   useEffect(() => {
     fetch('/audio/index.json', { cache: 'no-cache' })
@@ -58,13 +72,18 @@ export function ListenPanel({ open }: { open: boolean }) {
     }
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: `Day ${String(track.day).padStart(2, '0')}`,
+        title: dayLabel(track.day),
         artist: '노랭이 보카 듣기',
         artwork: [{ src: '/icon-512.png', sizes: '512x512', type: 'image/png' }],
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track?.file]);
+
+  const barVisible = started && !!track;
+  useEffect(() => {
+    onBarChange?.(barVisible);
+  }, [barVisible, onBarChange]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.playbackRate = rate;
@@ -98,7 +117,10 @@ export function ListenPanel({ open }: { open: boolean }) {
       <audio
         ref={audioRef}
         preload="metadata"
-        onPlay={() => setPlaying(true)}
+        onPlay={() => {
+          setPlaying(true);
+          setStarted(true);
+        }}
         onPause={() => setPlaying(false)}
         onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
@@ -112,16 +134,19 @@ export function ListenPanel({ open }: { open: boolean }) {
           }
         }}
       />
-      {open && (
-        <Card className="mb-4 gap-3 py-4">
-          <CardContent className="flex flex-col gap-3 px-4">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">듣기</span>
-              <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                <Repeat className="size-3.5" />
-                {choice === ALL ? '전체 반복' : '이 Day 반복'}
-              </span>
-            </div>
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetContent
+          side="bottom"
+          className="mx-auto max-w-xl gap-3 rounded-t-xl pb-[calc(1rem+env(safe-area-inset-bottom))]"
+        >
+          <SheetHeader className="pb-0">
+            <SheetTitle>듣기</SheetTitle>
+            <SheetDescription className="flex items-center gap-1 text-xs">
+              <Repeat className="size-3.5" />
+              {choice === ALL ? '전체 반복' : '이 Day 반복'}
+            </SheetDescription>
+          </SheetHeader>
+          <div className="flex flex-col gap-3 px-4">
 
             {failed || (tracks && tracks.length === 0) ? (
               <p className="text-sm text-muted-foreground break-keep">
@@ -145,7 +170,7 @@ export function ListenPanel({ open }: { open: boolean }) {
                           : 'hover:bg-muted',
                       )}
                     >
-                      {d === ALL ? '전체' : `Day ${String(d).padStart(2, '0')}`}
+                      {d === ALL ? '전체' : dayLabel(d)}
                     </button>
                   ))}
                 </div>
@@ -153,7 +178,7 @@ export function ListenPanel({ open }: { open: boolean }) {
                 <div className="flex flex-col gap-1">
                   <div className="flex justify-between text-sm">
                     <span className="font-medium">
-                      Day {String(track.day).padStart(2, '0')}
+                      {dayLabel(track.day)}
                       <span className="ml-1.5 text-xs text-muted-foreground">{track.words}단어</span>
                     </span>
                     <span className="text-xs tabular-nums text-muted-foreground">
@@ -204,8 +229,38 @@ export function ListenPanel({ open }: { open: boolean }) {
                 </div>
               </>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {barVisible && (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+          <div className="mx-auto flex max-w-xl items-center gap-1 px-2 py-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenChange(true)}
+              aria-label="듣기 컨트롤 열기"
+              className="flex min-w-0 flex-1 flex-col items-start rounded-md px-2 py-0.5 text-left hover:bg-muted"
+            >
+              <span className="truncate text-sm font-medium">{dayLabel(track.day)}</span>
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {fmt(time)} / {fmt(duration || track.seconds)}
+              </span>
+            </button>
+            <Button variant="ghost" size="icon" aria-label="이전" onClick={() => step(-1)}>
+              <SkipBack />
+            </Button>
+            <Button size="icon" aria-label={playing ? '일시정지' : '재생'} onClick={toggle}>
+              {playing ? <Pause /> : <Play />}
+            </Button>
+            <Button variant="ghost" size="icon" aria-label="다음" onClick={() => step(1)}>
+              <SkipForward />
+            </Button>
+            <Button variant="ghost" size="icon" aria-label="듣기 컨트롤 열기" onClick={() => onOpenChange(true)}>
+              <ChevronUp />
+            </Button>
+          </div>
+        </div>
       )}
     </>
   );

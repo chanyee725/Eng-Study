@@ -165,6 +165,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [listenOpen, setListenOpen] = useState(false);
+  const [listenBar, setListenBar] = useState(false);
   const [urlDraft, setUrlDraft] = useState(config.scriptUrl);
   const [tokenDraft, setTokenDraft] = useState(config.token);
 
@@ -414,12 +415,12 @@ export default function App() {
             </button>
             <div className="flex items-center">
               <Button
-                variant={listenOpen ? 'secondary' : 'ghost'}
+                variant={listenOpen || listenBar ? 'secondary' : 'ghost'}
                 size="icon"
                 aria-label="듣기"
                 title="듣기"
-                aria-pressed={listenOpen}
-                onClick={() => setListenOpen((v) => !v)}
+                aria-expanded={listenOpen}
+                onClick={() => setListenOpen(true)}
               >
                 <Headphones />
               </Button>
@@ -449,7 +450,12 @@ export default function App() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-xl px-4 py-4">
+        <main
+          className={cn(
+            'mx-auto w-full max-w-xl px-4 py-4',
+            listenBar && 'pb-[calc(5rem+env(safe-area-inset-bottom))]',
+          )}
+        >
           {error && (
             <div
               role="alert"
@@ -466,8 +472,6 @@ export default function App() {
               </button>
             </div>
           )}
-
-          <ListenPanel open={listenOpen} />
 
           <Routes>
             <Route
@@ -494,6 +498,8 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
+
+        <ListenPanel open={listenOpen} onOpenChange={setListenOpen} onBarChange={setListenBar} />
 
         <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
           <DialogContent>
