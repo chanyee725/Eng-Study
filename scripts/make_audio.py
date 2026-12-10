@@ -10,6 +10,10 @@ Clips are cached in audio/.cache so re-runs only synthesize new or changed words
 
     uv run scripts/make_audio.py              # every Day in data/
     uv run scripts/make_audio.py --day 1 3    # only Day 1 and Day 3
+    SCRIPT_URL=... uv run scripts/make_audio.py --sheet   # every Day from Google Sheets
+
+--sheet reads the words from the Apps Script web app (SCRIPT_URL, optional SCRIPT_TOKEN;
+the VITE_ names work too) instead of data/*.xlsx.
 
 Finished files are also copied to web/public/audio/ with an index.json, so the
 web app's 듣기 panel can play them after the next Vercel deploy.
@@ -24,6 +28,8 @@ import json
 import re
 import shutil
 import subprocess
+import urllib.parse
+import urllib.request
 import sys
 import tempfile
 from pathlib import Path
@@ -87,6 +93,27 @@ def day_files(days: list[int] | None) -> dict[int, Path]:
     return dict(sorted(found.items()))
 
 
+def sheet_days(days: list[int] | None) -> dict[int, list[tuple[str, str]]]:
+    import os
+    url = os.environ.get("SCRIPT_URL") or os.environ.get("VITE_SCRIPT_URL")
+    token = os.environ.get("SCRIPT_TOKEN") or os.environ.get("VITE_SCRIPT_TOKEN") or ""
+    if not url:
+        sys.exit("--sheet needs SCRIPT_URL (the Apps Script web app .../exec URL)")
+    query = {"api": "1", **({"token": token} if token else {})}
+    sep = "&" if "?" in url else "?"
+    with urllib.request.urlopen(url + sep + urllib.parse.urlencode(query), timeout=120) as res:
+        data = json.load(res)
+    if not data.get("ok"):
+        sys.exit(f"Apps Script error: {data.get('error', 'unknown')}")
+    out = {}
+    for d in data["days"]:
+        words = [(clean_word(w["word"]), clean_meaning(w["meaning"])) for w in d["words"]]
+        words = [(w, m) for w, m in words if w and m]
+        if words and (not days or d["day"] in days):
+            out[int(d["day"])] = words
+    return dict(sorted(out.items()))
+
+
 async def synth(text: str, voice: str, cache: Path, sem: asyncio.Semaphore) -> Path:
     key = hashlib.sha1(f"{voice}|{text}".encode()).hexdigest()[:16]
     out = cache / f"{key}.mp3"
@@ -128,21 +155,24 @@ async def main() -> None:
     ap.add_argument("--day", type=int, nargs="*", help="only these Day numbers")
     ap.add_argument("--gap", type=float, default=0.7, help="pause between word and meaning (s)")
     ap.add_argument("--next", type=float, default=1.5, help="pause before the next word (s)")
+    ap.add_argument("--sheet", action="store_true", help="read words from the Apps Script web app")
     args = ap.parse_args()
 
     if not shutil.which("ffmpeg"):
         sys.exit("ffmpeg is required")
-    files = day_files(args.day)
-    if not files:
-        sys.exit("no data/Day - N.xlsx files found")
+    if args.sheet:
+        all_words = sheet_days(args.day)
+    else:
+        all_words = {d: read_day(p) for d, p in day_files(args.day).items()}
+    if not all_words:
+        sys.exit("no Day words found")
 
     out_dir = ROOT / "audio"
     cache = out_dir / ".cache"
     cache.mkdir(parents=True, exist_ok=True)
     sem = asyncio.Semaphore(6)
 
-    for day, path in files.items():
-        words = read_day(path)
+    for day, words in all_words.items():
         en = await asyncio.gather(*(synth(w, EN_VOICE, cache, sem) for w, _ in words))
         ko = await asyncio.gather(*(synth(m, KO_VOICE, cache, sem) for _, m in words))
         # Clips are mp3s of differing sample rate; resample each to WAV so concat is seamless.
