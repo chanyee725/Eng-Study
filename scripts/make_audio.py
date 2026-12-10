@@ -10,6 +10,9 @@ Clips are cached in audio/.cache so re-runs only synthesize new or changed words
 
     uv run scripts/make_audio.py              # every Day in data/
     uv run scripts/make_audio.py --day 1 3    # only Day 1 and Day 3
+
+Finished files are also copied to web/public/audio/ with an index.json, so the
+web app's 듣기 panel can play them after the next Vercel deploy.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -157,6 +161,22 @@ async def main() -> None:
             out = out_dir / f"Day-{day:02d}.mp3"
             build_mp3(parts, out)
         print(f"Day {day}: {len(words)} words -> {out.relative_to(ROOT)}")
+        publish(out, day, len(words))
+
+
+def publish(mp3: Path, day: int, words: int) -> None:
+    """Copy one Day into web/public/audio and update its index.json."""
+    web = ROOT / "web" / "public" / "audio"
+    web.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(mp3, web / mp3.name)
+    seconds = float(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(mp3)],
+        check=True, capture_output=True, text=True).stdout.strip() or 0)
+    index_path = web / "index.json"
+    index = json.loads(index_path.read_text()) if index_path.exists() else []
+    index = [t for t in index if t["day"] != day and (web / t["file"]).exists()]
+    index.append({"day": day, "file": mp3.name, "words": words, "seconds": round(seconds)})
+    index_path.write_text(json.dumps(sorted(index, key=lambda t: t["day"]), ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":

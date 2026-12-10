@@ -10,3 +10,4 @@ apps-script/Index.html
 .env.*
 .vercel
 audio/
+web/public/audio/

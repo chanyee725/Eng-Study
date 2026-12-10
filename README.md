@@ -77,7 +77,8 @@ uv run scripts/make_audio.py --gap 1 --next 2   # 쉼 길이(초) 조절
 - `uv`와 `ffmpeg`가 필요합니다. 음성은 Microsoft Edge TTS로 만들며, 단어와 뜻 텍스트만 전송됩니다.
 - 뜻의 괄호 안 설명은 읽지 않습니다. 만든 음성 조각은 `audio/.cache`에 남아, 다시 만들 때 바뀐 단어만 새로 만듭니다.
 - Google 스프레드시트에만 있는 Day는 **파일 → 다운로드 → Microsoft Excel(.xlsx)** 로 받아 `data/Day - N.xlsx`로 넣은 뒤 실행합니다.
-- `audio/`는 `.gitignore`에 있어 커밋되지 않습니다.
+- 만든 파일은 `web/public/audio/`에도 복사되어(`index.json` 포함), 다음 Vercel 배포 때 웹앱 오른쪽 위 **🎧 듣기**에서 재생됩니다. 폰에서는 "전체"(모든 Day 반복) 또는 Day 하나(그 Day 반복)를 고르면 됩니다.
+- `audio/`, `web/public/audio/`는 `.gitignore`에 있어 커밋되지 않습니다.
 
 ## 설치 (한 번)
 
