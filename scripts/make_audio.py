@@ -114,23 +114,36 @@ def sheet_days(days: list[int] | None) -> dict[int, list[tuple[str, str]]]:
     return dict(sorted(out.items()))
 
 
-async def synth(text: str, voice: str, cache: Path, sem: asyncio.Semaphore) -> Path:
+def speakable(text: str) -> str:
+    """Strip symbols the TTS voice can't read ('~', '->', emoji, ...)."""
+    text = re.sub(r"[~→⇒<>=*_#|^`\\]+", " ", text)
+    text = re.sub(r"[^\w\s,.'?!-]", " ", text)
+    return re.sub(r"\s+", " ", text).strip(" ,.-")
+
+
+async def synth(text: str, voice: str, cache: Path, sem: asyncio.Semaphore) -> Path | None:
+    """One cached clip, or None (with a warning) when the voice can't read the text."""
     key = hashlib.sha1(f"{voice}|{text}".encode()).hexdigest()[:16]
     out = cache / f"{key}.mp3"
     if out.exists() and out.stat().st_size > 0:
         return out
+    tries = [text] + ([speakable(text)] if speakable(text) not in ("", text) else [])
     async with sem:
-        for attempt in range(4):
-            try:
+        for candidate in tries:
+            for attempt in range(3):
                 tmp = out.with_suffix(".part")
-                await edge_tts.Communicate(text, voice).save(str(tmp))
-                tmp.replace(out)
-                return out
-            except Exception:
-                if attempt == 3:
-                    raise
-                await asyncio.sleep(2 * (attempt + 1))
-    return out
+                try:
+                    await edge_tts.Communicate(candidate, voice).save(str(tmp))
+                    tmp.replace(out)
+                    return out
+                except edge_tts.exceptions.NoAudioReceived:
+                    break  # this text can't be spoken; try the cleaned-up version
+                except Exception:
+                    if attempt == 2:
+                        raise
+                    await asyncio.sleep(2 * (attempt + 1))
+    print(f"  skipped (voice can't read): {text!r}", file=sys.stderr)
+    return None
 
 
 def silence(seconds: float, workdir: Path) -> Path:
@@ -180,7 +193,8 @@ async def main() -> None:
             work = Path(td)
             gap, nxt = silence(args.gap, work), silence(args.next, work)
             parts = []
-            for i, (e, k) in enumerate(zip(en, ko)):
+            pairs = [(e, k) for e, k in zip(en, ko) if e and k]
+            for i, (e, k) in enumerate(pairs):
                 wavs = []
                 for j, clip in enumerate((e, k)):
                     wav = work / f"{i}_{j}.wav"
@@ -190,8 +204,8 @@ async def main() -> None:
                 parts += [wavs[0], gap, wavs[1], nxt]
             out = out_dir / f"Day-{day:02d}.mp3"
             build_mp3(parts, out)
-        print(f"Day {day}: {len(words)} words -> {out.relative_to(ROOT)}")
-        publish(out, day, len(words))
+        print(f"Day {day}: {len(pairs)} words -> {out.relative_to(ROOT)}")
+        publish(out, day, len(pairs))
 
 
 def publish(mp3: Path, day: int, words: int) -> None:
