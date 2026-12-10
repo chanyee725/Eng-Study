@@ -39,6 +39,21 @@ Google Drive를 연결하지 않으면 `data/` 폴더의 엑셀 파일을 사용
 - 첫 번째 시트만 읽습니다. 1행 헤더에 `영단어`와 `뜻`이 있으면 그 열을 쓰고, 없으면 처음 두 칸을 단어·뜻으로 봅니다.
 - 단어 앞 번호(`1. resume`)와 끝의 `( 2 )` 표시는 지웁니다. 다른 열에 적은 메모(발음 등)는 함께 보여 줍니다.
 
+## 듣기용 MP3 (Day별)
+
+`data/`의 `Day - N.xlsx`마다 `audio/Day-NN.mp3`를 만듭니다. 단어마다 **영어 → 잠깐 쉼 → 한국어 뜻 → 쉼** 순서로 읽으니, 폰 음악 앱 등에서 전체 반복으로 들으면 됩니다.
+
+```bash
+uv run scripts/make_audio.py            # data/의 모든 Day
+uv run scripts/make_audio.py --day 2 3  # 일부 Day만
+uv run scripts/make_audio.py --gap 1 --next 2   # 쉼 길이(초) 조절
+```
+
+- `uv`와 `ffmpeg`가 필요합니다. 음성은 Microsoft Edge TTS로 만들며, 단어와 뜻 텍스트만 전송됩니다.
+- 뜻의 괄호 안 설명은 읽지 않습니다. 만든 음성 조각은 `audio/.cache`에 남아, 다시 만들 때 바뀐 단어만 새로 만듭니다.
+- Google 스프레드시트에만 있는 Day는 **파일 → 다운로드 → Microsoft Excel(.xlsx)** 로 받아 `data/Day - N.xlsx`로 넣은 뒤 실행합니다.
+- `audio/`는 `.gitignore`에 있어 커밋되지 않습니다.
+
 ## 설치 (한 번)
 
 ```bash
