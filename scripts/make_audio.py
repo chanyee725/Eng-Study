@@ -1,0 +1,163 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["edge-tts>=6.1", "openpyxl>=3.1"]
+# ///
+"""Build one listening MP3 per Day from data/Day - N.xlsx.
+
+Each word is read as: English word, short pause, Korean meaning, longer pause.
+Speech comes from Microsoft Edge TTS (only the word and meaning text are sent).
+Clips are cached in audio/.cache so re-runs only synthesize new or changed words.
+
+    uv run scripts/make_audio.py              # every Day in data/
+    uv run scripts/make_audio.py --day 1 3    # only Day 1 and Day 3
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import edge_tts
+import openpyxl
+
+ROOT = Path(__file__).resolve().parent.parent
+EN_VOICE = "en-US-AriaNeural"
+KO_VOICE = "ko-KR-SunHiNeural"
+RATE = 48000  # every clip and silence is resampled to this, mono
+
+
+def clean_word(raw: str) -> str:
+    """'1. resume' -> 'resume', 'opening ( 2 )' -> 'opening' (same rules as the extension)."""
+    raw = re.sub(r"^\s*\d+\s*[.)]\s*", "", raw)
+    return re.sub(r"\s*\(\s*\d+\s*\)\s*$", "", raw).strip()
+
+
+def clean_meaning(raw: str) -> str:
+    """Drop bracketed notes and turn separators into spoken pauses."""
+    text = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", raw)
+    text = re.sub(r"\s*[;/]\s*", ", ", text)
+    return re.sub(r"\s+", " ", text).strip(" ,")
+
+
+def read_day(path: Path) -> list[tuple[str, str]]:
+    ws = openpyxl.load_workbook(path, data_only=True, read_only=True).worksheets[0]
+    rows = [["" if c is None else str(c).strip() for c in r] for r in ws.iter_rows(values_only=True)]
+    if not rows:
+        return []
+    header = rows[0]
+    w = next((i for i, h in enumerate(header) if re.search(r"영단어|단어|word", h, re.I)), -1)
+    m = next((i for i, h in enumerate(header) if re.search(r"뜻|meaning", h, re.I)), -1)
+    if w >= 0 and m >= 0:
+        body = rows[1:]
+    else:
+        filled = [i for i, h in enumerate(header) if h]
+        w, m = (filled + [0, 1])[:2] if len(filled) >= 2 else (0, 1)
+        body = rows
+    words = []
+    for r in body:
+        word = clean_word(r[w] if w < len(r) else "")
+        meaning = clean_meaning(r[m] if m < len(r) else "")
+        if word and meaning:
+            words.append((word, meaning))
+    return words
+
+
+def day_files(days: list[int] | None) -> dict[int, Path]:
+    found = {}
+    for p in (ROOT / "data").glob("*.xlsx"):
+        hit = re.search(r"day\s*-?\s*(\d+)", p.stem, re.I)
+        if hit and not p.name.startswith("~$"):
+            found[int(hit.group(1))] = p
+    if days:
+        missing = [d for d in days if d not in found]
+        if missing:
+            sys.exit(f"no data/Day - N.xlsx for day(s) {missing}")
+        found = {d: found[d] for d in days}
+    return dict(sorted(found.items()))
+
+
+async def synth(text: str, voice: str, cache: Path, sem: asyncio.Semaphore) -> Path:
+    key = hashlib.sha1(f"{voice}|{text}".encode()).hexdigest()[:16]
+    out = cache / f"{key}.mp3"
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    async with sem:
+        for attempt in range(4):
+            try:
+                tmp = out.with_suffix(".part")
+                await edge_tts.Communicate(text, voice).save(str(tmp))
+                tmp.replace(out)
+                return out
+            except Exception:
+                if attempt == 3:
+                    raise
+                await asyncio.sleep(2 * (attempt + 1))
+    return out
+
+
+def silence(seconds: float, workdir: Path) -> Path:
+    out = workdir / f"sil_{seconds:.2f}.wav"
+    if not out.exists():
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        f"anullsrc=r={RATE}:cl=mono", "-t", str(seconds), str(out)], check=True)
+    return out
+
+
+def build_mp3(parts: list[Path], out: Path) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        lst = Path(td) / "list.txt"
+        lst.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts))
+        # Decode every part to the same PCM format, then encode once.
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
+                        "-ar", str(RATE), "-ac", "1", "-c:a", "libmp3lame", "-b:a", "96k", str(out)], check=True)
+
+
+async def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--day", type=int, nargs="*", help="only these Day numbers")
+    ap.add_argument("--gap", type=float, default=0.7, help="pause between word and meaning (s)")
+    ap.add_argument("--next", type=float, default=1.5, help="pause before the next word (s)")
+    args = ap.parse_args()
+
+    if not shutil.which("ffmpeg"):
+        sys.exit("ffmpeg is required")
+    files = day_files(args.day)
+    if not files:
+        sys.exit("no data/Day - N.xlsx files found")
+
+    out_dir = ROOT / "audio"
+    cache = out_dir / ".cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    sem = asyncio.Semaphore(6)
+
+    for day, path in files.items():
+        words = read_day(path)
+        en = await asyncio.gather(*(synth(w, EN_VOICE, cache, sem) for w, _ in words))
+        ko = await asyncio.gather(*(synth(m, KO_VOICE, cache, sem) for _, m in words))
+        # Clips are mp3s of differing sample rate; resample each to WAV so concat is seamless.
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            gap, nxt = silence(args.gap, work), silence(args.next, work)
+            parts = []
+            for i, (e, k) in enumerate(zip(en, ko)):
+                wavs = []
+                for j, clip in enumerate((e, k)):
+                    wav = work / f"{i}_{j}.wav"
+                    subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(clip),
+                                    "-ar", str(RATE), "-ac", "1", str(wav)], check=True)
+                    wavs.append(wav)
+                parts += [wavs[0], gap, wavs[1], nxt]
+            out = out_dir / f"Day-{day:02d}.mp3"
+            build_mp3(parts, out)
+        print(f"Day {day}: {len(words)} words -> {out.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
